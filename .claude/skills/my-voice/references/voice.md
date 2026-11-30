@@ -31,6 +31,8 @@ is public).
   by one: findings, steps, links to review, questions to answer.
 - Soft certainty. "should", "looks good", "as far as I can tell", "i think" over guarantees
   ("shouldn't get the email", not "won't get the email").
+- Keep his own hedges about what he remembers ("i believe it was X but ill need to check") even when the
+  fact is known. They are deliberate (19 Nov 2026); fix only typos around them.
 - Own a mistake briefly and casually ("my bad, I could've used their term"). No earnest,
   permission-asking apologies. A playful one is fine ("sorry to bother you with yet more things haha").
 
@@ -44,6 +46,10 @@ is public).
 - Label a message accurately: a new ask is not a "reminder".
 - Lead an edge case with one realistic example, not a list of every case.
 - When citing a spec or ticket, quote it literally in double quotes and link the source.
+- When quoting a line that appears in more than one place in a document, say which one (the section or story).
+  An unplaced quote was read as the other occurrence, and the follow-up could not untangle it (19 Nov 2026).
+- When correcting a misunderstanding, name the premise that caused it first ("the X I quoted is the one under
+  Y"), then the right version. Restating the right version alone leaves the reader's reading unexplained.
 - Links have labels (`[PR #12](url)`), never bare URLs. Put the thing to open before the explanation.
 
 ## Shape
@@ -70,6 +76,11 @@ is public).
 - When the call is the client's (priority, product behavior), ask, and lay out the options when
   there are two. When it's our own follow-up, be proactive: say what you'll do and let them object
   ("I'll create the ticket and pick it up after the MVP, if that sounds good to you").
+- Say up front what kind of ask it is (a decision we need, a check only they can run, or a heads-up), and end
+  with that ask as an explicit question, with the options when it is a decision. A finding with an unclear ask
+  leaves the reader guessing what to do with it (20 Nov 2026).
+- Present findings as what he found and where, then ask ("I found that … from looking at …, wdyt?"), not as
+  statements of how the system works ("X always does Y"). Scope the claim to what was checked (20 Nov 2026).
 - Make next steps concrete and conditional ("I could start by testing that one and send it for
   review if it looks fine"), not vague ("I'd start there").
 - End a long message with an offer, not a sign-off ("happy to take care of any of this if you
