@@ -25,6 +25,21 @@ read -rs "tok?Figma token: " && op item create --category "API Credential" --tit
 
 `nodes` takes any node id: a page, a section or a single frame. `add <url>` fills `file_key` and `nodes` from a design URL (`node-id=12-345` becomes `12:345`; a branch URL uses the branch key).
 
+Three kinds of target, by how much of the file they follow:
+
+| Target | Config | `check` | `pull` |
+|---|---|---|---|
+| Check-only | `"nodes": []`, no `watch`. `add <file-url>` with no `node-id` | Who changed the file and when. Records the version it reported, so exit 10 never fires for it | Skipped, no call |
+| Watch | `"watch": {"0:1": "Page name"}` | As any target | Adds the watch ids to the same `/nodes` call and stores one hash per top-level frame (a section's frames one level down). Nothing is rendered or written except `state.json` and a `CHANGES.md` entry naming the frames added, changed or removed |
+| Snapshot | `"nodes": ["12:345"]` | As any target | The full snapshot below |
+
+A target can have both `nodes` and `watch`. The watch labels are only for people; reports use the names from Figma.
+
+- `add <url> --watch` registers the URL's node as a watch node. No API call.
+- `add <file-url> --watch-pages` lists the file's pages with `/files/:key?depth=1` (1 Tier 1 call, once) and registers each as a watch node. Rerun it when pages are added.
+
+A watched page is fetched at full depth, in the same call as the snapshot nodes. Its payload size is unmeasured. If the combined call times out, remove `watch` from that target until the page is measured on its own.
+
 Optional `"tier1_monthly_budget": 15` (the default) caps the Tier 1 calls this snapshot dir makes per UTC month.
 
 Optional `"token_expires": "YYYY-MM-DD"`: the date the token expires, as shown when it was created. The Figma API never reports it, so without this field an expired token only shows up as an HTTP 403 mid-task. With it, `check` and `pull` warn on stderr from 14 days before.
@@ -66,8 +81,8 @@ Colors are compared as hex plus alpha: hex, `rgb()`, `hsl()`, bare `H S% L%` tri
 |---|---|
 | `<node>/<section>/…/` | `NN-<screen>.png` (2x) and `README.md` (flow, designer notes, copy, styles, node ids) |
 | `CHANGES.md` | One entry per pull that found changes, newest first, with copy diffs |
-| `state.json` | Last pulled version, plus a hash per screen |
-| `nodes.json` | Raw `/nodes` response from the last pull (styles, geometry) |
+| `state.json` | Last pulled version, plus a hash per screen and per watched frame. For a check-only target, the last version `check` reported |
+| `nodes.json` | Raw `/nodes` response from the last pull (styles, geometry), without the watch-only nodes |
 
 Each screen's Styles section lists every text style (family, weight, size/line height, color) with the copy that uses it, plus fills, strokes, icon colors, radii and non-zero auto-layout padding and gap, with the layer names. Mixed styles inside one text layer show only the base style; look in `nodes.json` for those.
 
@@ -95,9 +110,9 @@ Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/
 - A 429 can carry a `Retry-After` of days: one [forum report](https://forum.figma.com/report-a-problem-6/rest-api-rate-limits-pro-plan-with-full-seat-still-getting-x-figma-rate-limit-type-low-and-multi-day-retry-after-51333) describes multi-day waits. Running out means no design access until it expires.
 - Why `pull` should never be scheduled: designers edit some page of the file most working days, so the file version changes almost daily. A daily `pull` would spend 1 or 2 Tier 1 calls a day, more than the monthly quota.
 - `check` uses `/meta` (Tier 3) and, only when something changed, `/versions` (Tier 2). Neither touches the Tier 1 quota.
-- `pull` spends nothing in Tier 1 when the version is unchanged. Otherwise it makes one `/nodes` call for all of a target's nodes, plus one `/images` call when a screen changed.
+- `pull` spends nothing in Tier 1 when the version is unchanged. Otherwise it makes one `/nodes` call for all of a target's nodes and watch nodes, plus one `/images` call when a screen changed.
 - `version` is per file, so an edit to any page bumps it, and `check` may say CHANGED while the tracked nodes are the same.
-- Avoid `GET /files/:key` for the whole file: one real file was 448 MB.
+- Avoid `GET /files/:key` for the whole file: one real file was 448 MB. `--watch-pages` adds `depth=1`, which returns only the page list.
 
 ## Layout conventions (best effort)
 
@@ -109,4 +124,5 @@ Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/
 ## Change detection
 
 - A screen's hash covers its node JSON, with bounding boxes made relative to the screen, so moving a screen on the canvas is not a change.
+- A watched node is hashed per top-level frame with the same function. A watch id missing from a `--nodes-json` replay counts as not fetched and keeps its old hashes; a `null` entry (what `/nodes` returns for a deleted node) is reported.
 - `/files` and `/nodes` serialize `fills` and `background` differently. Never compare hashes built from different endpoints: one test produced 63 false changes that way.

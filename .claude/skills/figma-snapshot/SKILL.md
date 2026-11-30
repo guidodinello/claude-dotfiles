@@ -32,11 +32,13 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 |---|---|
 | No `targets.json` in the snapshot dir | `add <figma-url>`, then set `op_ref` (see references) |
 | Token missing | Ask the user to create a read-only personal access token and store it in 1Password; give them the `read -rs` command from the references |
-| `check` exit 0 | Use the existing snapshot |
-| `check` exit 10 | `pull`, then read `CHANGES.md` |
+| `check` exit 0 | Use the existing snapshot. Check-only targets never exit 10; their output still lists who changed the file |
+| `check` exit 10 | `pull` when a task needs the design, then read `CHANGES.md` (watched pages name the frames that changed) |
 | 429 | Stop. Report the `Retry-After` value and the limit type; don't retry |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
+| Want to know where a file changed, without snapshotting it | `add <url> --watch`, or `add <file-url> --watch-pages` (1 Tier 1 call). Watching costs nothing extra on later pulls |
+| Want to know only who changed a file and when | `add <file-url>` with no `node-id`: a check-only target |
 
 ## Execution Steps
 
