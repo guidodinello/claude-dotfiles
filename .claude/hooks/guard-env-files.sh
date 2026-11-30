@@ -86,7 +86,9 @@ is_env_file() {
 
 is_secret_path() {
   local p dir name home
-  p="$(_lowercase "$1")"
+  # Normalized first, so `Library/./Keychains` and `x/../.aws` compare like the
+  # plain path even when the file does not exist and nothing can be resolved.
+  p="$(_normalize_path "$(_lowercase "$1")")"
   while [[ "${p}" == */ && "${p}" != "/" ]]; do p="${p%/}"; done
   name="${p##*/}"
 

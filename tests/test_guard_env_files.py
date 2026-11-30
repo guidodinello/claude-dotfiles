@@ -109,6 +109,13 @@ class GuardEnvFilesTest(unittest.TestCase):
             "/System/Volumes/Data/Users/me/Library/Keychains/login.keychain-db",
             "/System/Volumes/Data/Users/me/.config/gh/hosts.yml",
             "/elsewhere/Library/Keychains",
+            # Not on disk, so only the lexical clean-up can see through these.
+            "/elsewhere/Library/./Keychains/login.keychain-db",
+            "/elsewhere/Library//Keychains/login.keychain-db",
+            "/elsewhere/Library/x/../Keychains/login.keychain-db",
+            "/elsewhere/.config/./gh/hosts.yml",
+            "/elsewhere/x/../.aws/credentials",
+            "/elsewhere/.ssh/./id_ed25519",
         ):
             with self.subTest(path=path):
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, BLOCK)
