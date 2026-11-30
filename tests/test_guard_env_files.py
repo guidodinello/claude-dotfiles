@@ -116,6 +116,9 @@ class GuardEnvFilesTest(unittest.TestCase):
             "/elsewhere/.config/./gh/hosts.yml",
             "/elsewhere/x/../.aws/credentials",
             "/elsewhere/.ssh/./id_ed25519",
+            # A newline in a folder name must not cut the path short.
+            "/elsewhere/a\nb/.aws/credentials",
+            "/elsewhere/a\nb/x/../Library/Keychains/login.keychain-db",
         ):
             with self.subTest(path=path):
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, BLOCK)
