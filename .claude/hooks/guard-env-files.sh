@@ -37,8 +37,11 @@ block() {
 #                          *_ecdsa_sk, *_ed25519_sk, *.pem; the .pub files,
 #                          config and known_hosts stay readable); the
 #                          .npmrc in the home directory; a *.key basename
-#                          (a private key; *.pem is not listed, it is as
-#                          often a public certificate); anything under a
+#                          (a private key); a .pem whose name says it is
+#                          a private key (privkey*.pem, *private*.pem; any
+#                          other .pem is as often a public certificate and
+#                          is judged by content, see holds_private_key);
+#                          anything under a
 #                          Library/Keychains directory (the macOS keychains);
 #                          and a .config/gh/hosts.yml (the gh CLI's token
 #                          file).
@@ -115,7 +118,7 @@ _secret_shape() {
   name="${p##*/}"
 
   case "${name}" in
-    .dev.vars | .dev.vars.* | *.key) return 0 ;;
+    .dev.vars | .dev.vars.* | *.key | privkey*.pem | *private*.pem) return 0 ;;
   esac
 
   # The leading and trailing slash let `.aws/credentials` (no parent) and the
@@ -145,6 +148,23 @@ _secret_shape() {
     [[ -n "${home}" && "${dir}" == "${home}" ]] && return 0
   fi
   return 1
+}
+
+# 0 when <file> is a .pem on disk that holds a private key, whatever its name
+# (mkcert's `host-key.pem`, a certificate and key bundle). A .pem with only
+# certificates or public keys stays readable. The deny rules cannot look inside
+# a file, so this check has no rule behind it. A .pem that exists but cannot be
+# read or searched counts as a private key: the restrictive outcome.
+holds_private_key() {
+  local name rc
+  name="$(_lowercase "${1##*/}")"
+  [[ "${name}" == *.pem ]] || return 1
+  [[ -f "$1" ]] || return 1 # not on disk yet (a Write that creates it)
+  [[ -r "$1" ]] || return 0
+  LC_ALL=C grep -q -e '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' -- "$1"
+  rc=$?
+  [[ "${rc}" -eq 1 ]] && return 1
+  return 0
 }
 
 input="$(cat)"
@@ -202,6 +222,9 @@ check_path() {
     fi
     if is_secret_path "${current}"; then
       block "${current} is a secret file (see is_secret_path in guard-env-files.sh). Secret files stay off-limits. Ask the user to read or change it."
+    fi
+    if holds_private_key "${current}"; then
+      block "${current} holds a private key (a PRIVATE KEY block inside a .pem file). Private keys stay off-limits. Ask the user to read or change it."
     fi
     # A directory on the way can be a symlink (/tmp/x -> ~/.aws), which the literal
     # path hides: judge the physical parent directory too.

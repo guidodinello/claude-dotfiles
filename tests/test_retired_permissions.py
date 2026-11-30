@@ -81,7 +81,9 @@ class RetiredUnanchoredDenyRulesTest(MergeCase):
 
     def test_the_base_does_not_deny_every_pem_file(self):
         deny = self.base()["permissions"]["deny"]
-        self.assertFalse([r for r in deny if r.endswith("*.pem)") and ".ssh/" not in r])
+        for rule in ("Read(**/*.pem)", "Edit(**/*.pem)", "Read(//**/*.pem)", "Edit(//**/*.pem)"):
+            with self.subTest(rule=rule):
+                self.assertNotIn(rule, deny)
 
 
 class GuardEntriesFailClosedTest(MergeCase):
