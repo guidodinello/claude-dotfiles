@@ -63,6 +63,13 @@ UNION_PERMISSIONS='["allow","deny","ask","additionalDirectories"]'
 #   - Bash(rtk:*), Bash(op read:*), Bash(security find-generic-password:*):
 #     auto-approved secret reads (`op`, `security`) and `rtk run`/`proxy`/`read`,
 #     which bypass the deny rules; listed for dirs with no manifest yet.
+#   - The un-anchored secret-file rules an older gentle-ai wrote. A bare pattern
+#     is relative to the current directory, so `Read(.ssh/*)` and the like only
+#     matched in a session started in the home directory. The base now carries
+#     anchored rules for the shapes worth keeping (*.key, ~/Library/Keychains,
+#     ~/.config/gh/hosts.yml, plus the .ssh and .aws rules). Dropped on purpose:
+#     **/*.pem (also blocks public certificates), **/secrets/* (blocks any
+#     folder of that name) and .credentials/* (no tool here writes one).
 RETIRED_PERMISSION_RULES=(
     'Edit(**/.env)'
     'Bash(echo * > *.env*)'
@@ -74,6 +81,22 @@ RETIRED_PERMISSION_RULES=(
     'Bash(rtk:*)'
     'Bash(op read:*)'
     'Bash(security find-generic-password:*)'
+    'Read(.ssh/*)'
+    'Edit(.ssh/*)'
+    'Read(.aws/credentials)'
+    'Edit(.aws/credentials)'
+    'Read(.credentials/*)'
+    'Edit(.credentials/*)'
+    'Read(Library/Keychains/*)'
+    'Edit(Library/Keychains/*)'
+    'Read(.config/gh/hosts.yml)'
+    'Edit(.config/gh/hosts.yml)'
+    'Read(**/*.pem)'
+    'Edit(**/*.pem)'
+    'Read(**/*.key)'
+    'Edit(**/*.key)'
+    'Read(**/secrets/*)'
+    'Edit(**/secrets/*)'
 )
 
 # Hook commands that were removed from settings.base.json on purpose. To retire

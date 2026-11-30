@@ -31,12 +31,23 @@ SECRET_PATHS = [
     (BLOCK, ".ssh/id_ed25519"),
     (BLOCK, ".ssh/deploy.pem"),
     (BLOCK, ".npmrc"),
+    (BLOCK, "proj/server.key"),
+    (BLOCK, "Library/Keychains/login.keychain-db"),
+    (BLOCK, "Library/Keychains/sub/metadata.db"),
+    (BLOCK, ".config/gh/hosts.yml"),
     (ALLOW, ".ssh/id_rsa.pub"),
     (ALLOW, ".ssh/id_ed25519.pub"),
     (ALLOW, ".ssh/config"),
     (ALLOW, ".ssh/known_hosts"),
     (ALLOW, "proj/.npmrc"),
     (ALLOW, "proj/dev.vars"),
+    # *.pem is blocked only under .ssh: elsewhere it is as often a public certificate.
+    (ALLOW, "proj/certs/ca-bundle.pem"),
+    (ALLOW, "proj/keys.md"),
+    (ALLOW, ".config/gh/config.yml"),
+    # Home-anchored shapes do not match the same folders inside a project.
+    (ALLOW, "proj/Library/Keychains/login.keychain-db"),
+    (ALLOW, "proj/.config/gh/hosts.yml"),
 ]
 
 # (expected exit code, basename). Judged wherever the file sits.
@@ -95,7 +106,13 @@ class GuardEnvFilesTest(unittest.TestCase):
     def test_tilde_secret_paths(self):
         home = self.tmp / "home"
         home.mkdir()
-        for path, want in (("~/.aws/credentials", BLOCK), ("~/.npmrc", BLOCK), ("~/.ssh/config", ALLOW)):
+        for path, want in (
+            ("~/.aws/credentials", BLOCK),
+            ("~/.npmrc", BLOCK),
+            ("~/Library/Keychains/login.keychain-db", BLOCK),
+            ("~/.config/gh/hosts.yml", BLOCK),
+            ("~/.ssh/config", ALLOW),
+        ):
             with self.subTest(path=path):
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, want)
 

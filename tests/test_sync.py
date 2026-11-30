@@ -212,13 +212,13 @@ class SyncSettingsTest(ScriptCase):
 
     def test_drops_retired_permission_rules(self):
         self.write_settings(
-            {"permissions": {"deny": [*self.RETIRED_ENV_RULES, "Read(.ssh/*)"], "allow": ["Bash(x:*)"]}}
+            {"permissions": {"deny": [*self.RETIRED_ENV_RULES, "Read(private-notes/*)"], "allow": ["Bash(x:*)"]}}
         )
         self.sync()
         permissions = self.settings()["permissions"]
         for rule in self.RETIRED_ENV_RULES:
             self.assertNotIn(rule, permissions["deny"])
-        self.assertIn("Read(.ssh/*)", permissions["deny"])
+        self.assertIn("Read(private-notes/*)", permissions["deny"])
         self.assertIn("Bash(x:*)", permissions["allow"])
 
     def test_retired_env_rules_leave_the_carve_outs_effective(self):
@@ -279,11 +279,13 @@ class SyncSettingsTest(ScriptCase):
 
     def test_anchored_env_rules_match_real_files_and_no_example(self):
         base = json.loads((REPO / ".claude" / "settings.base.json").read_text())
-        # .dev.vars* is a Wrangler secrets file, not an env file: not part of this check.
+        # .dev.vars* (a Wrangler secrets file) and *.key (a private key) are not env
+        # files: not part of this check.
+        not_env = ("Read(//**/.dev.vars", "Read(//**/*.key)")
         anchored = [
             r[len("Read(//**/") : -1]
             for r in base["permissions"]["deny"]
-            if r.startswith("Read(//**/") and not r.startswith("Read(//**/.dev.vars")
+            if r.startswith("Read(//**/") and not r.startswith(not_env)
         ]
         self.assertEqual(sorted(anchored), sorted(self.ANCHORED_ENV_NAMES))
         matches = lambda name: any(fnmatch.fnmatchcase(name, p) for p in anchored)  # noqa: E731

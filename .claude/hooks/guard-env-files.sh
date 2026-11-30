@@ -35,8 +35,13 @@ block() {
 #                          under a .aws directory; a private SSH key under a
 #                          .ssh directory (*_rsa, *_dsa, *_ecdsa, *_ed25519,
 #                          *_ecdsa_sk, *_ed25519_sk, *.pem; the .pub files,
-#                          config and known_hosts stay readable); and the
-#                          .npmrc in the home directory.
+#                          config and known_hosts stay readable); the
+#                          .npmrc in the home directory; a *.key basename
+#                          (a private key; *.pem is not listed, it is as
+#                          often a public certificate); the macOS keychains
+#                          (~/Library/Keychains) and the gh CLI's token file
+#                          (~/.config/gh/hosts.yml), both only under the
+#                          home directory.
 #
 # Both compare lowercased: macOS volumes are case-insensitive, so `.ENV` is the
 # same file as `.env`.
@@ -79,14 +84,32 @@ is_env_file() {
   return 1
 }
 
+# Prints a lowercased path relative to the home directory, or fails when the
+# path is not under it. Accepts the same spellings of home as the .npmrc check.
+_home_relative() {
+  local p home
+  p="$(_normalize_path "$1")"
+  home="$(_normalize_path "$(_lowercase "${HOME:-}")")"
+  case "${p}" in
+    '~'/*) printf '%s' "${p:2}" && return 0 ;;
+    '$home'/*) printf '%s' "${p:6}" && return 0 ;;
+    '${home}'/*) printf '%s' "${p:8}" && return 0 ;;
+  esac
+  if [[ -n "${home}" && "${p}" == "${home}"/* ]]; then
+    printf '%s' "${p:${#home}+1}"
+    return 0
+  fi
+  return 1
+}
+
 is_secret_path() {
-  local p dir name home
+  local p dir name home rel
   p="$(_lowercase "$1")"
   while [[ "${p}" == */ && "${p}" != "/" ]]; do p="${p%/}"; done
   name="${p##*/}"
 
   case "${name}" in
-    .dev.vars | .dev.vars.*) return 0 ;;
+    .dev.vars | .dev.vars.* | *.key) return 0 ;;
   esac
 
   # The leading and trailing slash let `.aws/credentials` (no parent) and the
@@ -111,6 +134,12 @@ is_secret_path() {
       '~' | '$home' | '${home}') return 0 ;;
     esac
     [[ -n "${home}" && "${dir}" == "${home}" ]] && return 0
+  fi
+
+  if rel="$(_home_relative "${p}")"; then
+    case "${rel}" in
+      library/keychains | library/keychains/* | .config/gh/hosts.yml) return 0 ;;
+    esac
   fi
   return 1
 }
