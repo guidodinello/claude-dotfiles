@@ -28,6 +28,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import typing
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,6 +39,7 @@ from pathlib import Path
 API = "https://api.figma.com/v1"
 EXIT_CHANGED = 10
 DEFAULT_TIER1_BUDGET = 15
+SHORT_RETRY_AFTER_S = 60
 ICON_TYPES = {"VECTOR", "BOOLEAN_OPERATION", "STAR", "REGULAR_POLYGON"}
 TOKEN_EXPIRY_WARN_DAYS = 14
 RENDER_SCALE = 2
@@ -107,20 +110,34 @@ class Client:
         if tier == 1:
             self.ledger.ensure_room(endpoint)
         req = urllib.request.Request(API + path, headers={"X-Figma-Token": self.token()})
-        try:
-            with urllib.request.urlopen(req, timeout=300) as r:
-                body = json.load(r)
-            if tier == 1:
-                self.ledger.record(endpoint)
-            return body
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                raise SnapshotError(
-                    f"429 on a Tier {tier} call: Retry-After={e.headers.get('Retry-After')}, "
-                    f"X-Figma-Rate-Limit-Type={e.headers.get('X-Figma-Rate-Limit-Type')}, "
-                    f"X-Figma-Plan-Tier={e.headers.get('X-Figma-Plan-Tier')}") from e
-            hint = " (expired or revoked token?)" if e.code in (401, 403) else ""
-            raise SnapshotError(f"HTTP {e.code}{hint} on {path}: {e.read()[:300]!r}") from e
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    body = json.load(r)
+                if tier == 1:
+                    self.ledger.record(endpoint)
+                return body
+            except urllib.error.HTTPError as e:
+                wait = e.headers.get("Retry-After", "")
+                if e.code == 429 and tier > 1 and attempt < 3 and wait.isdigit() and int(wait) <= SHORT_RETRY_AFTER_S:
+                    time.sleep(int(wait) + 1)
+                    continue
+                self.fail(e, path, tier)
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def fail(e: urllib.error.HTTPError, path: str, tier: int) -> typing.NoReturn:
+        """Tier 2 and 3 allow only a few calls a minute on View seats; get() waits out a short Retry-After
+        there. A Tier 1 429 can carry days, so it is never retried."""
+        if e.code == 429:
+            raise SnapshotError(
+                f"429 on a Tier {tier} call: Retry-After={e.headers.get('Retry-After')}, "
+                f"X-Figma-Rate-Limit-Type={e.headers.get('X-Figma-Rate-Limit-Type')}, "
+                f"X-Figma-Plan-Tier={e.headers.get('X-Figma-Plan-Tier')}") from e
+        body = e.read()[:300]
+        hint = (" (the file's owner blocks exports for viewers)" if b"Export forbidden" in body
+                else " (expired or revoked token?)" if e.code in (401, 403) else "")
+        raise SnapshotError(f"HTTP {e.code}{hint} on {path}: {body!r}") from e
 
 
 def slug(s: str) -> str:
@@ -814,8 +831,12 @@ def cmd_check(client: Client, root: Path, targets: list[dict]) -> int:
         print(f"{t['name']}: CHANGED. last touched {meta['last_touched_at']}, "
               f"version {state.get('version')} -> {meta['version']}" + (" (check-only target)" if check_only else ""))
         since = state.get("last_touched_at", "")
-        for v in [v for v in client.get(f"/files/{t['file_key']}/versions", 2).get("versions", [])
-                  if v["created_at"] > since][:15]:
+        try:
+            versions = client.get(f"/files/{t['file_key']}/versions", 2).get("versions", [])
+        except SnapshotError as e:
+            print(f"  version history unavailable: {e}")
+            versions = []
+        for v in [v for v in versions if v["created_at"] > since][:15]:
             print(f"  {v['created_at']}  {(v.get('user') or {}).get('handle', '?')}  "
                   f"{v.get('label') or v.get('description') or '(autosave)'}")
         if check_only:

@@ -38,7 +38,9 @@ A target can have both `nodes` and `watch`. The watch labels are only for people
 - `add <url> --watch` registers the URL's node as a watch node. No API call.
 - `add <file-url> --watch-pages` lists the file's pages with `/files/:key?depth=1` (1 Tier 1 call, once) and registers each as a watch node. Rerun it when pages are added.
 
-A watched page is fetched at full depth, in the same call as the snapshot nodes. Its payload size is unmeasured. If the combined call times out, remove `watch` from that target until the page is measured on its own.
+A watched node is fetched at full depth, in the same call as the snapshot nodes. Measured on a 33-page file (30 Nov 2026): the combined `/nodes` response was 485 MB and took 77 s. Three working pages were 106 to 131 MB each, while most pages were under 15 MB. So watch only the nodes you need, and keep `--watch-pages` for small files.
+
+If the owner of a file blocks exports for viewers, `/versions` returns 403 "Export forbidden". `check` still reports the file's last edit, just without the version history.
 
 Optional `"tier1_monthly_budget": 15` (the default) caps the Tier 1 calls this snapshot dir makes per UTC month.
 
@@ -109,7 +111,8 @@ Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/
 - The [MCP limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/) are documented in a separate table (20 tool calls a month for View and Collab seats). Whether they share a counter with the REST tiers is not documented.
 - A 429 can carry a `Retry-After` of days: one [forum report](https://forum.figma.com/report-a-problem-6/rest-api-rate-limits-pro-plan-with-full-seat-still-getting-x-figma-rate-limit-type-low-and-multi-day-retry-after-51333) describes multi-day waits. Running out means no design access until it expires.
 - Why `pull` should never be scheduled: designers edit some page of the file most working days, so the file version changes almost daily. A daily `pull` would spend 1 or 2 Tier 1 calls a day, more than the monthly quota.
-- `check` uses `/meta` (Tier 3) and, only when something changed, `/versions` (Tier 2). Neither touches the Tier 1 quota.
+- `check` uses `/meta` (Tier 3) and, only when something changed, `/versions` (Tier 2). Neither touches the Tier 1 quota. On View and Collab seats Tier 2 allows 5 calls a minute, so a check of many targets gets 429s with a `Retry-After` of a few seconds. The script waits out a `Retry-After` of up to 60 s on Tier 2 and 3 calls, then retries. A Tier 1 429 is never retried.
+- `GET /v2/folders/:folder_id/files` (Tier 2, needs the `folders:read` scope) lists a folder's files with `key`, `name` and `last_modified`. The folder id is the number in a `figma.com/files/folder/<id>` URL. The older `/v1/projects/:id/files` needs `projects:read` instead.
 - `pull` spends nothing in Tier 1 when the version is unchanged. Otherwise it makes one `/nodes` call for all of a target's nodes and watch nodes, plus one `/images` call when a screen changed.
 - `version` is per file, so an edit to any page bumps it, and `check` may say CHANGED while the tracked nodes are the same.
 - Avoid `GET /files/:key` for the whole file: one real file was 448 MB. `--watch-pages` adds `depth=1`, which returns only the page list.
