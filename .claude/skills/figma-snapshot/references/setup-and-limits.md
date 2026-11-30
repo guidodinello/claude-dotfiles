@@ -36,9 +36,8 @@ Three kinds of target, by how much of the file they follow:
 A target can have both `nodes` and `watch`. The watch labels are only for people; reports use the names from Figma.
 
 - `add <url> --watch` registers the URL's node as a watch node. No API call.
-- `add <file-url> --watch-pages` lists the file's pages with `/files/:key?depth=1` (1 Tier 1 call, once) and registers each as a watch node. Rerun it when pages are added.
 
-A watched node is fetched at full depth, in the same call as the snapshot nodes. Measured on a 33-page file (30 Nov 2026): the combined `/nodes` response was 485 MB and took 77 s. Three working pages were 106 to 131 MB each, while most pages were under 15 MB. So watch only the nodes you need, and keep `--watch-pages` for small files.
+A watched node is fetched at full depth, in the same call as the snapshot nodes. Measured on a 33-page file (30 Nov 2026): the combined `/nodes` response was 485 MB and took 77 s. Three working pages were 106 to 131 MB each, while most pages were under 15 MB. So watch only the nodes you need; there is no command to watch every page.
 
 If the owner of a file blocks exports for viewers, `/versions` returns 403 "Export forbidden". `check` still reports the file's last edit, just without the version history.
 
@@ -72,6 +71,12 @@ Colors are compared as hex plus alpha: hex, `rgb()`, `hsl()`, bare `H S% L%` tri
 
 ## Budget ledger
 
+`pull` prints the Tier 1 calls it is about to make before it makes them. `pull --dry-run` prints them and stops, spending nothing (it still calls `/meta`, which is Tier 3). `pull` refuses a live call within 30 minutes of the last pull of the same target unless `--again` is passed: add every node first, then pull once.
+
+A forced pull of an unchanged file version never calls `/images`; it only renders PNGs that are missing. If screens hash-changed anyway, that is a hash or API problem, not a design edit: `CHANGES.md` and stdout list which JSON fields moved, compared with `nodes.prev.json` (the response before the last one).
+
+`check` and `drift` make no Tier 1 calls. `pull --no-render` never calls `/images`, and a `pull --nodes-json` replay makes no Tier 1 call at all: it lists the PNGs it would render instead.
+
 - Every successful Tier 1 call is appended to `<dir>/tier1-ledger.json`, grouped by UTC month. Before each Tier 1 call, `pull` refuses once the budget is used up, unless `--over-budget` is passed. `check` and `pull` print the count.
 - The default of 15 leaves headroom under the documented 20, because the same docs also say 6.
 - The ledger only sees calls this snapshot dir made. Calls made with the same token elsewhere (another project on the same plan, curl by hand) aren't counted, so log them in the ledger yourself if they matter.
@@ -85,6 +90,7 @@ Colors are compared as hex plus alpha: hex, `rgb()`, `hsl()`, bare `H S% L%` tri
 | `CHANGES.md` | One entry per pull that found changes, newest first, with copy diffs |
 | `state.json` | Last pulled version, plus a hash per screen and per watched frame. For a check-only target, the last version `check` reported |
 | `nodes.json` | Raw `/nodes` response from the last pull (styles, geometry), without the watch-only nodes |
+| `nodes.prev.json` | The response before that, kept to explain a hash change with an unchanged file version |
 
 Each screen's Styles section lists every text style (family, weight, size/line height, color) with the copy that uses it, plus fills, strokes, icon colors, radii and non-zero auto-layout padding and gap, with the layer names. Mixed styles inside one text layer show only the base style; look in `nodes.json` for those.
 
@@ -108,14 +114,16 @@ Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/
 
 - Tier 1 (`/files`, `/nodes`, `/images`): up to 20 a month for View and Collab seats. The intro of the same page says 6. Full and Dev seats get 10 to 20 a minute, by plan.
 - The plan that owns the file sets the limit, not the plan of the token's owner. Personal access tokens are counted per user and per plan, so teammates don't share your quota, but everything that runs with your token (scripts, workers) does.
-- The [MCP limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/) are documented in a separate table (20 tool calls a month for View and Collab seats). Whether they share a counter with the REST tiers is not documented.
+- The [MCP limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/) are a separate table: up to 20 tool calls a month for View and Collab seats. They apply to tools that read data, and `whoami` is exempt. Neither rate-limit page says whether the MCP and REST share a counter. The [help center](https://help.figma.com/hc/en-us/articles/34963238552855) says only that "The Figma MCP server applies separate rules" (docs read 30 Nov 2026).
+- Observed on a View seat (23 Nov 2026): the MCP returned its monthly tool call limit error, and REST Tier 1 calls kept succeeding the same day and afterwards. So a used-up MCP pool does not block REST. The reverse, whether a REST 429 blocks the MCP, is untested.
+- The MCP is a poor substitute for `/images`. One `/images` call renders every changed screen, while `get_screenshot` spends one MCP call per node. Keep the MCP for one or two screens, or for what REST can't do, such as variable names through `get_variable_defs`.
 - A 429 can carry a `Retry-After` of days: one [forum report](https://forum.figma.com/report-a-problem-6/rest-api-rate-limits-pro-plan-with-full-seat-still-getting-x-figma-rate-limit-type-low-and-multi-day-retry-after-51333) describes multi-day waits. Running out means no design access until it expires.
 - Why `pull` should never be scheduled: designers edit some page of the file most working days, so the file version changes almost daily. A daily `pull` would spend 1 or 2 Tier 1 calls a day, more than the monthly quota.
 - `check` uses `/meta` (Tier 3) and, only when something changed, `/versions` (Tier 2). Neither touches the Tier 1 quota. On View and Collab seats Tier 2 allows 5 calls a minute, so a check of many targets gets 429s with a `Retry-After` of a few seconds. The script waits out a `Retry-After` of up to 60 s on Tier 2 and 3 calls, then retries. A Tier 1 429 is never retried.
 - `GET /v2/folders/:folder_id/files` (Tier 2, needs the `folders:read` scope) lists a folder's files with `key`, `name` and `last_modified`. The folder id is the number in a `figma.com/files/folder/<id>` URL. The older `/v1/projects/:id/files` needs `projects:read` instead.
 - `pull` spends nothing in Tier 1 when the version is unchanged. Otherwise it makes one `/nodes` call for all of a target's nodes and watch nodes, plus one `/images` call when a screen changed.
 - `version` is per file, so an edit to any page bumps it, and `check` may say CHANGED while the tracked nodes are the same.
-- Avoid `GET /files/:key` for the whole file: one real file was 448 MB. `--watch-pages` adds `depth=1`, which returns only the page list.
+- Avoid `GET /files/:key` for the whole file: one real file was 448 MB.
 
 ## Layout conventions (best effort)
 
