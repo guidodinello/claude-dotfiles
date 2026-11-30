@@ -147,8 +147,11 @@ It fails closed like `guard-bash.sh`: if `jq` is missing, the input can't be par
 - anything under a `.aws` directory;
 - a private SSH key under a `.ssh` directory: `*_rsa`, `*_dsa`, `*_ecdsa`, `*_ed25519`, `*_ecdsa_sk`, `*_ed25519_sk` or `*.pem` (the `.pub` files, `config` and `known_hosts` stay readable);
 - the `.npmrc` in the home directory (`~/.npmrc`; a project `.npmrc` stays readable);
-- a `*.key` basename, anywhere (a private key). `*.pem` is blocked only under `.ssh`: elsewhere it is as often a public certificate (a CA bundle, a TLS or SAML certificate);
+- a `*.key` basename, anywhere (a private key);
+- a `.pem` whose name says it is a private key, anywhere: `privkey*.pem` or `*private*.pem`. Any other `.pem` is as often a public certificate (a CA bundle, a TLS or SAML certificate), so no rule denies it by name;
 - anything under a `Library/Keychains` directory (the macOS keychains) and a `.config/gh/hosts.yml` (the `gh` CLI's token file). The deny rules anchor both at `~/`; the hook matches the folder names wherever they sit, because the same file is reachable under other spellings of home (`/System/Volumes/Data/Users/...`). A rule for a path the other OS does not have matches nothing there, so the list is not split per OS.
+
+**A `.pem` is also judged by what it holds.** The hook blocks any `.pem` on disk that contains a `PRIVATE KEY` block, whatever its name (mkcert's `host-key.pem`, a certificate-and-key bundle), and leaves one with only certificates or public keys readable. A `.pem` that exists but cannot be read is blocked. This check has no deny rule behind it, because a rule cannot look inside a file: with hooks off, only the names above are denied. It covers a file the call names (`Read`, `Edit`, `Write`, `NotebookEdit`, or a `Grep` whose `path` is that file). A `Grep` over a directory and anything run through Bash are not inspected, the same limits as for env files (see **Grep** above and Env files in Bash).
 
 Bash is not covered by this script (see Env files in Bash). Claude Code docs, on the deny rules: "Read and Edit deny rules apply to Claude's built-in file tools. In a Bash command Claude Code can analyze, they also apply to redirection targets and to file commands it recognizes, such as `cat`, `head`, `tail`, `sed`, and `tee`." Per the same page they do not apply to `grep -r` or to scripts.
 

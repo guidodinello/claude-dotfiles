@@ -279,9 +279,9 @@ class SyncSettingsTest(ScriptCase):
 
     def test_anchored_env_rules_match_real_files_and_no_example(self):
         base = json.loads((REPO / ".claude" / "settings.base.json").read_text())
-        # .dev.vars* (a Wrangler secrets file) and *.key (a private key) are not env
-        # files: not part of this check.
-        not_env = ("Read(//**/.dev.vars", "Read(//**/*.key)")
+        # .dev.vars* (a Wrangler secrets file), *.key and the private-key .pem names
+        # are not env files: not part of this check.
+        not_env = ("Read(//**/.dev.vars", "Read(//**/*.key)", "Read(//**/privkey", "Read(//**/*private")
         anchored = [
             r[len("Read(//**/") : -1]
             for r in base["permissions"]["deny"]

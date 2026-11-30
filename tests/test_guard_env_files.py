@@ -32,6 +32,10 @@ SECRET_PATHS = [
     (BLOCK, ".ssh/deploy.pem"),
     (BLOCK, ".npmrc"),
     (BLOCK, "proj/server.key"),
+    (BLOCK, "proj/privkey.pem"),
+    (BLOCK, "letsencrypt/live/site/privkey1.pem"),
+    (BLOCK, "proj/certs/server-private.pem"),
+    (BLOCK, "proj/jwt_private_key.pem"),
     (BLOCK, "Library/Keychains/login.keychain-db"),
     (BLOCK, "Library/Keychains/sub/metadata.db"),
     (BLOCK, ".config/gh/hosts.yml"),
@@ -41,8 +45,10 @@ SECRET_PATHS = [
     (ALLOW, ".ssh/known_hosts"),
     (ALLOW, "proj/.npmrc"),
     (ALLOW, "proj/dev.vars"),
-    # *.pem is blocked only under .ssh: elsewhere it is as often a public certificate.
+    # A .pem is blocked by name only under .ssh or when the name says "private key":
+    # elsewhere it is as often a public certificate, and is judged by content.
     (ALLOW, "proj/certs/ca-bundle.pem"),
+    (ALLOW, "proj/jwt-public-key.pem"),
     (ALLOW, "proj/keys.md"),
     (ALLOW, ".config/gh/config.yml"),
 ]
@@ -122,6 +128,52 @@ class GuardEnvFilesTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, BLOCK)
+
+    def write_pem(self, name: str, *kinds: str) -> Path:
+        """A .pem with one block per kind. The marker is assembled here so the test
+        file itself carries no private-key header."""
+        path = self.tmp / name
+        path.write_text("".join(f"-----BEGIN {k}-----\nAAAA\n-----END {k}-----\n" for k in kinds))
+        return path
+
+    def test_a_pem_is_judged_by_what_it_holds(self):
+        key = "PRIVATE" + " KEY"
+        cases = (
+            (ALLOW, self.write_pem("ca-bundle.pem", "CERTIFICATE", "CERTIFICATE")),
+            (ALLOW, self.write_pem("jwt.pem", "PUBLIC KEY")),
+            (BLOCK, self.write_pem("localhost-key.pem", key)),
+            (BLOCK, self.write_pem("legacy.pem", "RSA " + key)),
+            (BLOCK, self.write_pem("ec.pem", "EC " + key)),
+            (BLOCK, self.write_pem("id.pem", "OPENSSH " + key)),
+            (BLOCK, self.write_pem("locked.pem", "ENCRYPTED " + key)),
+            (BLOCK, self.write_pem("bundle.pem", "CERTIFICATE", key)),
+            (BLOCK, self.write_pem("UPPER.PEM", key)),
+        )
+        for want, path in cases:
+            for tool in ("Read", "Edit"):
+                with self.subTest(file=path.name, tool=tool):
+                    self.assertEqual(run_guard(hook_input(tool, file_path=str(path))).returncode, want)
+
+    def test_a_link_to_a_private_key_pem_is_blocked(self):
+        self.write_pem("localhost-key.pem", "PRIVATE" + " KEY")
+        (self.tmp / "notes.txt").symlink_to("localhost-key.pem")
+        self.assertEqual(run_guard(hook_input("Read", file_path=str(self.tmp / "notes.txt"))).returncode, BLOCK)
+
+    def test_a_pem_that_does_not_exist_yet_can_be_written(self):
+        path = str(self.tmp / "new-cert.pem")
+        self.assertEqual(run_guard(hook_input("Write", file_path=path)).returncode, ALLOW)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_a_pem_that_cannot_be_read_is_blocked(self):
+        path = self.write_pem("sealed.pem", "CERTIFICATE")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        self.assertEqual(run_guard(hook_input("Read", file_path=str(path))).returncode, BLOCK)
+
+    def test_private_key_text_outside_a_pem_is_not_judged(self):
+        path = self.tmp / "notes.md"
+        path.write_text("-----BEGIN " + "PRIVATE" + " KEY-----\n")
+        self.assertEqual(run_guard(hook_input("Read", file_path=str(path))).returncode, ALLOW)
 
     def test_tilde_secret_paths(self):
         home = self.tmp / "home"
