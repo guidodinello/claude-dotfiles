@@ -45,9 +45,6 @@ SECRET_PATHS = [
     (ALLOW, "proj/certs/ca-bundle.pem"),
     (ALLOW, "proj/keys.md"),
     (ALLOW, ".config/gh/config.yml"),
-    # Home-anchored shapes do not match the same folders inside a project.
-    (ALLOW, "proj/Library/Keychains/login.keychain-db"),
-    (ALLOW, "proj/.config/gh/hosts.yml"),
 ]
 
 # (expected exit code, basename). Judged wherever the file sits.
@@ -102,6 +99,19 @@ class GuardEnvFilesTest(unittest.TestCase):
             with self.subTest(path=rel):
                 path = str(home / rel)
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, want)
+
+    def test_keychains_and_gh_token_are_blocked_under_any_spelling_of_home(self):
+        """The same file is reachable as /System/Volumes/Data/Users/... on macOS, so the
+        guard matches the folder names instead of a home prefix."""
+        home = self.tmp / "home"
+        home.mkdir()
+        for path in (
+            "/System/Volumes/Data/Users/me/Library/Keychains/login.keychain-db",
+            "/System/Volumes/Data/Users/me/.config/gh/hosts.yml",
+            "/elsewhere/Library/Keychains",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, BLOCK)
 
     def test_tilde_secret_paths(self):
         home = self.tmp / "home"

@@ -38,10 +38,10 @@ block() {
 #                          config and known_hosts stay readable); the
 #                          .npmrc in the home directory; a *.key basename
 #                          (a private key; *.pem is not listed, it is as
-#                          often a public certificate); the macOS keychains
-#                          (~/Library/Keychains) and the gh CLI's token file
-#                          (~/.config/gh/hosts.yml), both only under the
-#                          home directory.
+#                          often a public certificate); anything under a
+#                          Library/Keychains directory (the macOS keychains);
+#                          and a .config/gh/hosts.yml (the gh CLI's token
+#                          file).
 #
 # Both compare lowercased: macOS volumes are case-insensitive, so `.ENV` is the
 # same file as `.env`.
@@ -84,26 +84,8 @@ is_env_file() {
   return 1
 }
 
-# Prints a lowercased path relative to the home directory, or fails when the
-# path is not under it. Accepts the same spellings of home as the .npmrc check.
-_home_relative() {
-  local p home
-  p="$(_normalize_path "$1")"
-  home="$(_normalize_path "$(_lowercase "${HOME:-}")")"
-  case "${p}" in
-    '~'/*) printf '%s' "${p:2}" && return 0 ;;
-    '$home'/*) printf '%s' "${p:6}" && return 0 ;;
-    '${home}'/*) printf '%s' "${p:8}" && return 0 ;;
-  esac
-  if [[ -n "${home}" && "${p}" == "${home}"/* ]]; then
-    printf '%s' "${p:${#home}+1}"
-    return 0
-  fi
-  return 1
-}
-
 is_secret_path() {
-  local p dir name home rel
+  local p dir name home
   p="$(_lowercase "$1")"
   while [[ "${p}" == */ && "${p}" != "/" ]]; do p="${p%/}"; done
   name="${p##*/}"
@@ -114,8 +96,11 @@ is_secret_path() {
 
   # The leading and trailing slash let `.aws/credentials` (no parent) and the
   # directory itself match like `/home/me/.aws/credentials`.
+  # Keychains and the gh token file are matched by their folder names wherever
+  # they sit, not by a home prefix: the same file is reachable under other
+  # spellings of home (/System/Volumes/Data/Users/..., a symlinked home).
   case "/${p}/" in
-    */.aws/*) return 0 ;;
+    */.aws/* | */library/keychains/* | */.config/gh/hosts.yml/) return 0 ;;
   esac
 
   case "${name}" in
@@ -134,12 +119,6 @@ is_secret_path() {
       '~' | '$home' | '${home}') return 0 ;;
     esac
     [[ -n "${home}" && "${dir}" == "${home}" ]] && return 0
-  fi
-
-  if rel="$(_home_relative "${p}")"; then
-    case "${rel}" in
-      library/keychains | library/keychains/* | .config/gh/hosts.yml) return 0 ;;
-    esac
   fi
   return 1
 }
