@@ -52,6 +52,40 @@ class RemovedAllowRulesTest(MergeCase):
         self.assertIn("Bash(rtk gain:*)", self.settings()["permissions"]["allow"])
 
 
+# Un-anchored secret-file rules an older installer wrote, and the anchored rule
+# (or None, when the shape was dropped on purpose) that replaces each in the base.
+RETIRED_UNANCHORED_DENY_RULES = {
+    "Read(.ssh/*)": "Read(~/.ssh/*_ed25519)",
+    "Read(.aws/credentials)": "Read(~/.aws/**)",
+    "Read(Library/Keychains/*)": "Read(~/Library/Keychains/**)",
+    "Edit(Library/Keychains/*)": "Edit(~/Library/Keychains/**)",
+    "Read(.config/gh/hosts.yml)": "Read(~/.config/gh/hosts.yml)",
+    "Read(**/*.key)": "Read(//**/*.key)",
+    "Edit(**/*.key)": "Edit(//**/*.key)",
+    "Read(**/*.pem)": None,
+    "Read(**/secrets/*)": None,
+    "Read(.credentials/*)": None,
+}
+
+
+class RetiredUnanchoredDenyRulesTest(MergeCase):
+    def test_a_live_file_loses_them_and_keeps_the_anchored_rules(self):
+        self.write_settings({"permissions": {"deny": list(RETIRED_UNANCHORED_DENY_RULES)}})
+        self.sync()
+        deny = self.settings()["permissions"]["deny"]
+        for old, replacement in RETIRED_UNANCHORED_DENY_RULES.items():
+            with self.subTest(rule=old):
+                self.assertNotIn(old, deny)
+                if replacement is not None:
+                    self.assertIn(replacement, deny)
+
+    def test_the_base_does_not_deny_every_pem_file(self):
+        deny = self.base()["permissions"]["deny"]
+        for rule in ("Read(**/*.pem)", "Edit(**/*.pem)", "Read(//**/*.pem)", "Edit(//**/*.pem)"):
+            with self.subTest(rule=rule):
+                self.assertNotIn(rule, deny)
+
+
 class GuardEntriesFailClosedTest(MergeCase):
     def live_guards(self) -> list[dict]:
         return [
