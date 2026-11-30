@@ -146,7 +146,9 @@ It fails closed like `guard-bash.sh`: if `jq` is missing, the input can't be par
 - a `.dev.vars` or `.dev.vars.*` basename (so `.dev.vars.example` is blocked as well: a `!` carve-out cannot reach an anchored `//` rule, so the hook does not allow what the rule denies);
 - anything under a `.aws` directory;
 - a private SSH key under a `.ssh` directory: `*_rsa`, `*_dsa`, `*_ecdsa`, `*_ed25519`, `*_ecdsa_sk`, `*_ed25519_sk` or `*.pem` (the `.pub` files, `config` and `known_hosts` stay readable);
-- the `.npmrc` in the home directory (`~/.npmrc`; a project `.npmrc` stays readable).
+- the `.npmrc` in the home directory (`~/.npmrc`; a project `.npmrc` stays readable);
+- a `*.key` basename, anywhere (a private key). `*.pem` is blocked only under `.ssh`: elsewhere it is as often a public certificate (a CA bundle, a TLS or SAML certificate);
+- anything under a `Library/Keychains` directory (the macOS keychains) and a `.config/gh/hosts.yml` (the `gh` CLI's token file). The deny rules anchor both at `~/`; the hook matches the folder names wherever they sit, because the same file is reachable under other spellings of home (`/System/Volumes/Data/Users/...`). A rule for a path the other OS does not have matches nothing there, so the list is not split per OS.
 
 Bash is not covered by this script (see Env files in Bash). Claude Code docs, on the deny rules: "Read and Edit deny rules apply to Claude's built-in file tools. In a Bash command Claude Code can analyze, they also apply to redirection targets and to file commands it recognizes, such as `cat`, `head`, `tail`, `sed`, and `tee`." Per the same page they do not apply to `grep -r` or to scripts.
 

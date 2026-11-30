@@ -31,12 +31,20 @@ SECRET_PATHS = [
     (BLOCK, ".ssh/id_ed25519"),
     (BLOCK, ".ssh/deploy.pem"),
     (BLOCK, ".npmrc"),
+    (BLOCK, "proj/server.key"),
+    (BLOCK, "Library/Keychains/login.keychain-db"),
+    (BLOCK, "Library/Keychains/sub/metadata.db"),
+    (BLOCK, ".config/gh/hosts.yml"),
     (ALLOW, ".ssh/id_rsa.pub"),
     (ALLOW, ".ssh/id_ed25519.pub"),
     (ALLOW, ".ssh/config"),
     (ALLOW, ".ssh/known_hosts"),
     (ALLOW, "proj/.npmrc"),
     (ALLOW, "proj/dev.vars"),
+    # *.pem is blocked only under .ssh: elsewhere it is as often a public certificate.
+    (ALLOW, "proj/certs/ca-bundle.pem"),
+    (ALLOW, "proj/keys.md"),
+    (ALLOW, ".config/gh/config.yml"),
 ]
 
 # (expected exit code, basename). Judged wherever the file sits.
@@ -92,10 +100,39 @@ class GuardEnvFilesTest(unittest.TestCase):
                 path = str(home / rel)
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, want)
 
+    def test_keychains_and_gh_token_are_blocked_under_any_spelling_of_home(self):
+        """The same file is reachable as /System/Volumes/Data/Users/... on macOS, so the
+        guard matches the folder names instead of a home prefix."""
+        home = self.tmp / "home"
+        home.mkdir()
+        for path in (
+            "/System/Volumes/Data/Users/me/Library/Keychains/login.keychain-db",
+            "/System/Volumes/Data/Users/me/.config/gh/hosts.yml",
+            "/elsewhere/Library/Keychains",
+            # Not on disk, so only the lexical clean-up can see through these.
+            "/elsewhere/Library/./Keychains/login.keychain-db",
+            "/elsewhere/Library//Keychains/login.keychain-db",
+            "/elsewhere/Library/x/../Keychains/login.keychain-db",
+            "/elsewhere/.config/./gh/hosts.yml",
+            "/elsewhere/x/../.aws/credentials",
+            "/elsewhere/.ssh/./id_ed25519",
+            # A newline in a folder name must not cut the path short.
+            "/elsewhere/a\nb/.aws/credentials",
+            "/elsewhere/a\nb/x/../Library/Keychains/login.keychain-db",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, BLOCK)
+
     def test_tilde_secret_paths(self):
         home = self.tmp / "home"
         home.mkdir()
-        for path, want in (("~/.aws/credentials", BLOCK), ("~/.npmrc", BLOCK), ("~/.ssh/config", ALLOW)):
+        for path, want in (
+            ("~/.aws/credentials", BLOCK),
+            ("~/.npmrc", BLOCK),
+            ("~/Library/Keychains/login.keychain-db", BLOCK),
+            ("~/.config/gh/hosts.yml", BLOCK),
+            ("~/.ssh/config", ALLOW),
+        ):
             with self.subTest(path=path):
                 self.assertEqual(run_guard(hook_input("Read", file_path=path), home=home).returncode, want)
 

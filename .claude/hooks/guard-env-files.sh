@@ -35,8 +35,13 @@ block() {
 #                          under a .aws directory; a private SSH key under a
 #                          .ssh directory (*_rsa, *_dsa, *_ecdsa, *_ed25519,
 #                          *_ecdsa_sk, *_ed25519_sk, *.pem; the .pub files,
-#                          config and known_hosts stay readable); and the
-#                          .npmrc in the home directory.
+#                          config and known_hosts stay readable); the
+#                          .npmrc in the home directory; a *.key basename
+#                          (a private key; *.pem is not listed, it is as
+#                          often a public certificate); anything under a
+#                          Library/Keychains directory (the macOS keychains);
+#                          and a .config/gh/hosts.yml (the gh CLI's token
+#                          file).
 #
 # Both compare lowercased: macOS volumes are case-insensitive, so `.ENV` is the
 # same file as `.env`.
@@ -49,23 +54,36 @@ _lowercase() {
 # `x/..` cancels, so `~//.`, `$HOME/./x/..` and `/home/me/../me` compare equal to
 # the plain directory.
 _normalize_path() {
-  local p="$1" part abs="" out=() parts=() IFS=/
-  [[ "${p}" == /* ]] && abs="/"
-  read -r -a parts <<<"${p}"
-  for part in "${parts[@]}"; do
+  # A parameter-expansion loop, not `read -a` with IFS=/: `read` stops at the
+  # first newline in a name, and bash 3.2 re-joins an array slice with spaces
+  # when IFS is not the default.
+  local rest="$1" part abs="" result="" n=0 i
+  local -a out=()
+  [[ "${rest}" == /* ]] && abs="/"
+  while :; do
+    part="${rest%%/*}"
     case "${part}" in
       "" | ".") ;;
       "..")
-        if ((${#out[@]} > 0)) && [[ "${out[${#out[@]} - 1]}" != ".." ]]; then
-          out=("${out[@]:0:${#out[@]}-1}")
+        if ((n > 0)) && [[ "${out[n - 1]}" != ".." ]]; then
+          n=$((n - 1))
         elif [[ -z "${abs}" ]]; then
-          out+=("..")
+          out[n]=".."
+          n=$((n + 1))
         fi
         ;;
-      *) out+=("${part}") ;;
+      *)
+        out[n]="${part}"
+        n=$((n + 1))
+        ;;
     esac
+    [[ "${rest}" == */* ]] || break
+    rest="${rest#*/}"
   done
-  printf '%s' "${abs}${out[*]}"
+  for ((i = 0; i < n; i++)); do
+    result="${result:+${result}/}${out[i]}"
+  done
+  printf '%s' "${abs}${result}"
 }
 
 is_env_file() {
@@ -79,20 +97,34 @@ is_env_file() {
   return 1
 }
 
+# Judged as written and again after the lexical clean-up, so `Library/./Keychains`
+# and `x/../.aws` are caught even when the file does not exist and nothing can
+# be resolved. Checking both means the clean-up can only add a match.
 is_secret_path() {
-  local p dir name home
-  p="$(_lowercase "$1")"
+  local raw norm
+  raw="$(_lowercase "$1")"
+  _secret_shape "${raw}" && return 0
+  norm="$(_normalize_path "${raw}")"
+  [[ "${norm}" != "${raw}" ]] && _secret_shape "${norm}" && return 0
+  return 1
+}
+
+_secret_shape() {
+  local p="$1" dir name home
   while [[ "${p}" == */ && "${p}" != "/" ]]; do p="${p%/}"; done
   name="${p##*/}"
 
   case "${name}" in
-    .dev.vars | .dev.vars.*) return 0 ;;
+    .dev.vars | .dev.vars.* | *.key) return 0 ;;
   esac
 
   # The leading and trailing slash let `.aws/credentials` (no parent) and the
   # directory itself match like `/home/me/.aws/credentials`.
+  # Keychains and the gh token file are matched by their folder names wherever
+  # they sit, not by a home prefix: the same file is reachable under other
+  # spellings of home (/System/Volumes/Data/Users/..., a symlinked home).
   case "/${p}/" in
-    */.aws/*) return 0 ;;
+    */.aws/* | */library/keychains/* | */.config/gh/hosts.yml/) return 0 ;;
   esac
 
   case "${name}" in
