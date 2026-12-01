@@ -43,23 +43,30 @@ class Tier1LedgerTest(unittest.TestCase):
     def ledger(self, budget: int = 15, allow_over: bool = False) -> fs.Ledger:
         return fs.Ledger(path=self.path, budget=budget, allow_over=allow_over)
 
-    def test_november_calls_still_count_on_1_december(self):
-        self.seed([{"at": "2026-11-30T14:53Z", "call": "/images/x"}] * 15)
-        self.assertEqual(self.ledger().used(now=at("2026-12-01T14:12Z")), 15)
+    def test_on_1_december_the_429_blocks_not_the_month_count(self):
+        """The 1 Dec 2026 case: 15 calls in November, then a 429 on 1 Dec whose Retry-After ends 2 Dec."""
+        self.seed([{"at": "2026-11-30T14:53Z", "call": "/images/x"}] * 15
+                  + [{"at": "2026-12-01T14:12Z", "call": "/files/x/nodes", "refused": True,
+                      "retry_after": 92649, "limit_type": "low"}])
+        ledger = self.ledger()
+        self.assertEqual(ledger.used(now=at("2026-12-01T14:13Z")), 0, "November's calls are not December's")
+        self.assertEqual(ledger.blocked_until(now=at("2026-12-01T14:13Z")),
+                         at("2026-12-01T14:12Z") + dt.timedelta(seconds=92649))
+        self.assertIsNone(ledger.blocked_until(now=at("2026-12-02T15:57Z")), "the pull may go once it expires")
 
-    def test_calls_older_than_30_days_stop_counting(self):
-        self.seed([{"at": "2026-11-01T10:00Z", "call": "/files/x"}])
-        self.assertEqual(self.ledger().used(now=at("2026-12-01T10:01Z")), 0)
-        self.assertEqual(self.ledger().used(now=at("2026-11-30T10:00Z")), 1)
+    def test_the_cap_counts_the_calendar_month(self):
+        self.seed([{"at": "2026-11-30T23:59Z", "call": "/files/x"}])
+        self.assertEqual(self.ledger().used(now=at("2026-11-30T23:59Z")), 1)
+        self.assertEqual(self.ledger().used(now=at("2026-12-01T00:00Z")), 0)
 
-    def test_cap_refuses_across_a_month_boundary(self):
-        self.seed([{"at": stamp(days_ago=2), "call": "/files/x"}] * 15)
-        with self.assertRaisesRegex(fs.SnapshotError, "15/15 in the last 30 days"):
+    def test_cap_refuses_unless_over_budget(self):
+        self.seed([{"at": stamp(), "call": "/files/x"}] * 15)
+        with self.assertRaisesRegex(fs.SnapshotError, "15/15 this month"):
             self.ledger().ensure_room("/files/x")
         self.ledger(allow_over=True).ensure_room("/files/x")
 
     def test_refused_calls_do_not_count(self):
-        self.seed([{"at": stamp(days_ago=1), "call": "/files/x", "refused": True, "retry_after": 1}])
+        self.seed([{"at": stamp(), "call": "/files/x", "refused": True, "retry_after": 1}])
         self.assertEqual(self.ledger().used(), 0)
 
     def test_429_blocks_until_retry_after_even_with_over_budget(self):

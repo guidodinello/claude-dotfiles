@@ -12,9 +12,8 @@
   figma_snapshot.py mcp --tool T [--file K] [--node N]   log a Figma MCP call before making it; refuses at the cap
   figma_snapshot.py mcp --tool T ... --refused ERROR     record that the MCP refused that call
 
-Tier 1 calls are counted in <dir>/tier1-ledger.json over a rolling 30 days; pull refuses past
-tier1_monthly_budget (default 15) unless --over-budget, and refuses any Tier 1 call while a recorded 429's
-Retry-After lasts. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
+Tier 1 calls are counted in <dir>/tier1-ledger.json per UTC month; pull refuses past tier1_monthly_budget
+(default 15) unless --over-budget, and refuses any Tier 1 call while a recorded 429's Retry-After lasts. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
 past mcp_monthly_budget (default 15) unless --over-budget.
 
 Snapshot dir: --dir, else $FIGMA_SNAPSHOT_DIR, else ./my-dev-things/designs if ./my-dev-things exists,
@@ -44,7 +43,6 @@ from pathlib import Path
 API = "https://api.figma.com/v1"
 EXIT_CHANGED = 10
 DEFAULT_TIER1_BUDGET = 15
-TIER1_WINDOW_DAYS = 30
 DEFAULT_MCP_BUDGET = 15
 MCP_WINDOW_DAYS = 30
 MCP_EXEMPT_TOOLS = {"whoami"}
@@ -78,10 +76,10 @@ class SnapshotError(Exception):
 
 @dataclass(slots=True)
 class Ledger:
-    """Local count of Tier 1 calls over a rolling window. Figma doesn't expose the remaining quota, and its
-    window rolls (a 429 on 1 Dec 2026 came with a day-long Retry-After while the calendar month was fresh),
-    so the script keeps its own count and refuses to go past the budget. It only sees calls this snapshot
-    dir made. A refused call is kept with its Retry-After, doesn't count, and blocks Tier 1 until it ends."""
+    """Our own Tier 1 spending limit per UTC month. Figma doesn't expose the remaining quota or how its window
+    works, so this cap is ours, not Figma's: Figma's 429 is the authority. A refused call is kept with its
+    Retry-After, doesn't count, and blocks Tier 1 until that Retry-After has passed. It only sees calls this
+    snapshot dir made."""
     path: Path
     budget: int
     allow_over: bool
@@ -90,8 +88,8 @@ class Ledger:
         return [e for entries in load_json(self.path, {}).values() for e in entries]
 
     def used(self, now: dt.datetime | None = None) -> int:
-        since = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(days=TIER1_WINDOW_DAYS)
-        return sum(1 for e in self.all_entries() if not e.get("refused") and parse_stamp(e["at"]) >= since)
+        this_month = (now or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
+        return sum(1 for e in load_json(self.path, {}).get(this_month, []) if not e.get("refused"))
 
     def blocked_until(self, now: dt.datetime | None = None) -> dt.datetime | None:
         now = now or dt.datetime.now(dt.UTC)
@@ -104,8 +102,8 @@ class Ledger:
             raise SnapshotError(f"Figma refused a Tier 1 call with a Retry-After that ends {until:%Y-%m-%dT%H:%MZ}; "
                                 f"no Tier 1 call before then (needed for {what}). --over-budget doesn't lift this.")
         if self.used() >= self.budget and not self.allow_over:
-            raise SnapshotError(f"Tier 1 budget used up: {self.used()}/{self.budget} in the last "
-                                f"{TIER1_WINDOW_DAYS} days, needed for {what}. "
+            raise SnapshotError(f"Tier 1 budget used up: {self.used()}/{self.budget} this month ({month()}), "
+                                f"needed for {what}. "
                                 f"Rerun with --over-budget only if the design is worth it.")
 
     def record(self, what: str, **extra) -> None:
@@ -123,7 +121,7 @@ class Ledger:
 
     def summary(self) -> str:
         blocked = f"; blocked by a 429 until {until:%Y-%m-%dT%H:%MZ}" if (until := self.blocked_until()) else ""
-        return (f"Tier 1 budget: {self.used()}/{self.budget} used in the last {TIER1_WINDOW_DAYS} days{blocked} "
+        return (f"Tier 1 budget: {self.used()}/{self.budget} used in {month()}{blocked} "
                 f"(ledger {self.path.name})")
 
 
