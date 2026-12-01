@@ -16,7 +16,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 - Prefer this script over the Figma MCP for reading designs: on a View or Collab seat both are capped at about 20 calls a month (separate counters, as far as the docs show), and the MCP spends a call per node.
 - Schedule `check` freely. Run `pull` on demand, when a task needs the design. Never schedule it. Never `pull --force` without a reason: each forced pull spends a Tier 1 call.
 - Batch before you pull: `add` every node the task needs, then pull once. Each pull re-fetches every node of the target, so pulling again for one more node spends a whole new call.
-- Anything that is not an on-demand pull (an experiment, a measurement, a retry to confirm something) spends calls only after an explicit OK from the user. First run it with `--dry-run`, and tell the user how many Tier 1 calls it would make and how many are left this month.
+- Anything that is not an on-demand pull (an experiment, a measurement, a retry to confirm something) spends calls only after an explicit OK from the user. First run it with `--dry-run`, and tell the user how many Tier 1 calls it would make and how many are left in the rolling 30-day window.
 - Before every Figma MCP tool call, log it: `figma_snapshot.py mcp --tool <name> --file <key> --node <id>`. If it refuses (the cap, `mcp_monthly_budget`, default 15 over a rolling 30 days), don't make the call: stop and ask the user, and pass `--over-budget` only if they agree. If the MCP refuses the call, run the same command with `--refused "<error>"` (and `--retry-after <s>` when given). `whoami` is exempt; `create_session` and other helpers are logged, marked, and counted. Limits and the ledger: `references/setup-and-limits.md`.
 - Never print, paste or pass the token as an argument. It comes from `$FIGMA_TOKEN` or the config's `op_ref`.
 - Never scrape browser cookies or session storage for Figma auth.
@@ -37,7 +37,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | Token missing | Ask the user to create a read-only personal access token and store it in 1Password; give them the `read -rs` command from the references |
 | `check` exit 0 | Use the existing snapshot. Check-only targets never exit 10; their output still lists who changed the file |
 | `check` exit 10 | `pull` when a task needs the design, then read `CHANGES.md` (watched pages name the frames that changed) |
-| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry |
+| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry. A Tier 1 429 is recorded in the ledger, and `pull` refuses Tier 1 calls until its `Retry-After` ends (`--over-budget` doesn't lift it) |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
 | "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
