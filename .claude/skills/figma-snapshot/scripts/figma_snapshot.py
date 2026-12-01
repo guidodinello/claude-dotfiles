@@ -12,8 +12,8 @@
   figma_snapshot.py mcp --tool T [--file K] [--node N]   log a Figma MCP call before making it; refuses at the cap
   figma_snapshot.py mcp --tool T ... --refused ERROR     record that the MCP refused that call
 
-Tier 1 calls are counted in <dir>/tier1-ledger.json; pull refuses past tier1_monthly_budget (default 15)
-unless --over-budget. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
+Tier 1 calls are counted in <dir>/tier1-ledger.json per UTC month; pull refuses past tier1_monthly_budget
+(default 15) unless --over-budget, and refuses any Tier 1 call while a recorded 429's Retry-After lasts. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
 past mcp_monthly_budget (default 15) unless --over-budget.
 
 Snapshot dir: --dir, else $FIGMA_SNAPSHOT_DIR, else ./my-dev-things/designs if ./my-dev-things exists,
@@ -76,30 +76,53 @@ class SnapshotError(Exception):
 
 @dataclass(slots=True)
 class Ledger:
-    """Local count of Tier 1 calls per UTC month. Figma doesn't expose the remaining quota, so the script
-    keeps its own count and refuses to go past the budget. It only sees calls this snapshot dir made."""
+    """Our own Tier 1 spending limit per UTC month. Figma doesn't expose the remaining quota or how its window
+    works, so this cap is ours, not Figma's: Figma's 429 is the authority. A refused call is kept with its
+    Retry-After, doesn't count, and blocks Tier 1 until that Retry-After has passed. It only sees calls this
+    snapshot dir made."""
     path: Path
     budget: int
     allow_over: bool
 
-    def entries(self) -> list[dict]:
-        return load_json(self.path, {}).get(month(), [])
+    def all_entries(self) -> list[dict]:
+        return [e for entries in load_json(self.path, {}).values() for e in entries]
 
-    def used(self) -> int:
-        return len(self.entries())
+    def used(self, now: dt.datetime | None = None) -> int:
+        this_month = (now or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
+        return sum(1 for e in load_json(self.path, {}).get(this_month, []) if not e.get("refused"))
+
+    def blocked_until(self, now: dt.datetime | None = None) -> dt.datetime | None:
+        now = now or dt.datetime.now(dt.UTC)
+        ends = [parse_stamp(e["at"]) + dt.timedelta(seconds=e["retry_after"]) for e in self.all_entries()
+                if e.get("refused") and isinstance(e.get("retry_after"), int)]
+        return max((t for t in ends if t > now), default=None)
 
     def ensure_room(self, what: str) -> None:
+        if until := self.blocked_until():
+            raise SnapshotError(f"Figma refused a Tier 1 call with a Retry-After that ends {until:%Y-%m-%dT%H:%MZ}; "
+                                f"no Tier 1 call before then (needed for {what}). --over-budget doesn't lift this.")
         if self.used() >= self.budget and not self.allow_over:
             raise SnapshotError(f"Tier 1 budget used up: {self.used()}/{self.budget} this month ({month()}), "
-                                f"needed for {what}. Rerun with --over-budget only if the design is worth it.")
+                                f"needed for {what}. "
+                                f"Rerun with --over-budget only if the design is worth it.")
 
-    def record(self, what: str) -> None:
+    def record(self, what: str, **extra) -> None:
         data = load_json(self.path, {})
-        data.setdefault(month(), []).append({"at": utc_stamp(), "call": what})
+        data.setdefault(month(), []).append({"at": utc_stamp(), "call": what, **extra})
         self.path.write_text(json.dumps(data, indent=1))
 
+    def record_refused(self, what: str, retry_after: str | None, limit_type: str | None) -> None:
+        extra: dict = {"refused": True, "status": 429}
+        if retry_after and retry_after.isdigit():
+            extra["retry_after"] = int(retry_after)
+        if limit_type:
+            extra["limit_type"] = limit_type
+        self.record(what, **extra)
+
     def summary(self) -> str:
-        return f"Tier 1 budget: {self.used()}/{self.budget} used in {month()} (ledger {self.path.name})"
+        blocked = f"; blocked by a 429 until {until:%Y-%m-%dT%H:%MZ}" if (until := self.blocked_until()) else ""
+        return (f"Tier 1 budget: {self.used()}/{self.budget} used in {month()}{blocked} "
+                f"(ledger {self.path.name})")
 
 
 @dataclass(slots=True)
@@ -218,6 +241,8 @@ class Client:
                 if e.code == 429 and tier > 1 and attempt < 3 and wait.isdigit() and int(wait) <= SHORT_RETRY_AFTER_S:
                     time.sleep(int(wait) + 1)
                     continue
+                if e.code == 429 and tier == 1:
+                    self.ledger.record_refused(endpoint, wait, e.headers.get("X-Figma-Rate-Limit-Type"))
                 self.fail(e, path, tier)
         raise AssertionError("unreachable")
 

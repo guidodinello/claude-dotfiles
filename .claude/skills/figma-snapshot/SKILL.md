@@ -37,7 +37,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | Token missing | Ask the user to create a read-only personal access token and store it in 1Password; give them the `read -rs` command from the references |
 | `check` exit 0 | Use the existing snapshot. Check-only targets never exit 10; their output still lists who changed the file |
 | `check` exit 10 | `pull` when a task needs the design, then read `CHANGES.md` (watched pages name the frames that changed) |
-| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry |
+| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry. A Tier 1 429 is recorded in the ledger, and `pull` refuses Tier 1 calls until its `Retry-After` ends (`--over-budget` doesn't lift it) |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
 | "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
