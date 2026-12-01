@@ -630,8 +630,8 @@ def drift_report(target: dict, troot: Path, root: Path, ref: str | None = None) 
             continue
         name = names[var_id]
         candidates = [aliases[name]] if name in aliases else [t.replace("{slug}", figma_slug(name)) for t in templates]
-        step = re.fullmatch(r".*?(\d+(?:\.\d+)?)", name)
-        scaled = [(base, float(step.group(1))) for prefix, base in (cfg.get("scales") or {}).items()
+        step = re.fullmatch(r".*?(\d+(?:[.,]\d+)?)", name)
+        scaled = [(base, float(step.group(1).replace(",", "."))) for prefix, base in (cfg.get("scales") or {}).items()
                   if step and name.startswith(prefix) and name not in aliases]
         code = next((c for c in candidates if c in tokens), None)
         if code is None and scaled:
