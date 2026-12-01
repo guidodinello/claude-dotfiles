@@ -17,6 +17,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 - Schedule `check` freely. Run `pull` on demand, when a task needs the design. Never schedule it. Never `pull --force` without a reason: each forced pull spends a Tier 1 call.
 - Batch before you pull: `add` every node the task needs, then pull once. Each pull re-fetches every node of the target, so pulling again for one more node spends a whole new call.
 - Anything that is not an on-demand pull (an experiment, a measurement, a retry to confirm something) spends calls only after an explicit OK from the user. First run it with `--dry-run`, and tell the user how many Tier 1 calls it would make and how many are left this month.
+- Before every Figma MCP tool call, log it: `figma_snapshot.py mcp --tool <name> --file <key> --node <id>`. If it refuses (the cap, `mcp_monthly_budget`, default 15 over a rolling 30 days), don't make the call: stop and ask the user, and pass `--over-budget` only if they agree. If the MCP refuses the call, run the same command with `--refused "<error>"` (and `--retry-after <s>` when given). `whoami` is exempt; `create_session` and other helpers are logged, marked, and counted. Limits and the ledger: `references/setup-and-limits.md`.
 - Never print, paste or pass the token as an argument. It comes from `$FIGMA_TOKEN` or the config's `op_ref`.
 - Never scrape browser cookies or session storage for Figma auth.
 - Treat each group `README.md` (flow, designer notes, copy, styles) as the spec, and the PNGs as layout. Quote copy from the README, not from the image.
@@ -38,6 +39,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | `check` exit 10 | `pull` when a task needs the design, then read `CHANGES.md` (watched pages name the frames that changed) |
 | 429 | Stop. Report the `Retry-After` value and the limit type; don't retry |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
+| "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
 | Want to know where a file changed, without snapshotting it | `add <url> --watch` on a specific page, section or frame. It rides the next pull's call. Never watch every page of a big file |
 | `pull` refuses: "pulled N min ago" | Add every node you need first, then pull once. Use `--again` only when the user agrees the extra call is worth it |
