@@ -9,8 +9,12 @@
                           [--dry-run] [--again]     print the Tier 1 calls it would make / allow a repeat pull
   figma_snapshot.py drift [target]                  offline: compare the snapshot's tokens with the code's CSS
 
+  figma_snapshot.py mcp --tool T [--file K] [--node N]   log a Figma MCP call before making it; refuses at the cap
+  figma_snapshot.py mcp --tool T ... --refused ERROR     record that the MCP refused that call
+
 Tier 1 calls are counted in <dir>/tier1-ledger.json; pull refuses past tier1_monthly_budget (default 15)
-unless --over-budget.
+unless --over-budget. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
+past mcp_monthly_budget (default 15) unless --over-budget.
 
 Snapshot dir: --dir, else $FIGMA_SNAPSHOT_DIR, else ./my-dev-things/designs if ./my-dev-things exists,
 else ./designs. Config is <dir>/targets.json. Token: $FIGMA_TOKEN, else `op read` of the config's op_ref.
@@ -39,6 +43,13 @@ from pathlib import Path
 API = "https://api.figma.com/v1"
 EXIT_CHANGED = 10
 DEFAULT_TIER1_BUDGET = 15
+DEFAULT_MCP_BUDGET = 15
+MCP_WINDOW_DAYS = 30
+MCP_EXEMPT_TOOLS = {"whoami"}
+MCP_DATA_TOOLS = {"get_design_context", "get_variable_defs", "get_screenshot", "get_metadata", "get_figjam",
+                  "get_code_connect_map", "get_comments", "get_libraries", "search_design_system",
+                  "get_motion_context", "download_assets"}
+NODE_ID = re.compile(r"\d+[:-]\d+")
 SHORT_RETRY_AFTER_S = 60
 ICON_TYPES = {"VECTOR", "BOOLEAN_OPERATION", "STAR", "REGULAR_POLYGON"}
 TOKEN_EXPIRY_WARN_DAYS = 14
@@ -89,6 +100,89 @@ class Ledger:
 
     def summary(self) -> str:
         return f"Tier 1 budget: {self.used()}/{self.budget} used in {month()} (ledger {self.path.name})"
+
+
+@dataclass(slots=True)
+class McpLedger:
+    """Local count of Figma MCP tool calls over a rolling window. The MCP doesn't expose its remaining quota
+    either, and its limit errors don't say when the window resets, so the count is ours. Refused calls are
+    kept with their error but don't count: the server turned them down."""
+    path: Path
+    budget: int
+    allow_over: bool
+
+    def all_entries(self) -> list[dict]:
+        return [e for entries in load_json(self.path, {}).values() for e in entries]
+
+    def counted(self, now: dt.datetime | None = None) -> list[dict]:
+        since = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(days=MCP_WINDOW_DAYS)
+        return [e for e in self.all_entries() if not e.get("refused") and parse_stamp(e["at"]) >= since]
+
+    def ensure_room(self, tool: str) -> None:
+        if len(self.counted()) >= self.budget and not self.allow_over:
+            raise SnapshotError(f"MCP budget used up: {len(self.counted())}/{self.budget} calls in the last "
+                                f"{MCP_WINDOW_DAYS} days, needed for {tool}. Ask the user before calling the MCP; "
+                                f"rerun with --over-budget only if they agree.")
+
+    def record(self, entry: dict) -> None:
+        data = load_json(self.path, {})
+        data.setdefault(entry["at"][:7], []).append(entry)
+        self.path.write_text(json.dumps(data, indent=1))
+
+    def mark_refused(self, tool: str, file_key: str | None, node: str | None, error: str,
+                     retry_after: int | None) -> None:
+        """Turns the newest matching logged call into a refused one, so a call is never counted twice."""
+        data = load_json(self.path, {})
+        for key in sorted(data, reverse=True):
+            for e in reversed(data[key]):
+                if (e.get("tool"), e.get("file"), e.get("node")) == (tool, file_key, node) and not e.get("refused"):
+                    e.update({"refused": True, "error": error[:300]}, **({"retry_after": retry_after}
+                                                                         if retry_after is not None else {}))
+                    self.path.write_text(json.dumps(data, indent=1))
+                    return
+        self.record(mcp_entry(tool, file_key, node) | {"refused": True, "error": error[:300],
+                    **({"retry_after": retry_after} if retry_after is not None else {})})
+
+    def summary(self) -> str:
+        return (f"MCP budget: {len(self.counted())}/{self.budget} used in the last {MCP_WINDOW_DAYS} days "
+                f"(ledger {self.path.name})")
+
+
+def parse_stamp(stamp: str) -> dt.datetime:
+    return dt.datetime.strptime(stamp, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.UTC)
+
+
+def mcp_entry(tool: str, file_key: str | None, node: str | None) -> dict:
+    entry: dict = {"at": utc_stamp(), "tool": tool}
+    if file_key:
+        entry["file"] = file_key
+    if node:
+        entry["node"] = node
+    if tool not in MCP_DATA_TOOLS:
+        entry["helper"] = True
+    return entry
+
+
+def cmd_mcp(ledger: McpLedger, tool: str | None, file_key: str | None, node: str | None,
+            refused: str | None, retry_after: int | None) -> int:
+    if file_key and not FILE_KEY.fullmatch(file_key):
+        raise SnapshotError(f"invalid file key {file_key!r}")
+    if node and not NODE_ID.fullmatch(node):
+        raise SnapshotError(f"invalid node id {node!r}")
+    node = node.replace("-", ":") if node else None
+    if tool is None:
+        print(ledger.summary())
+        return 0
+    if tool in MCP_EXEMPT_TOOLS:
+        print(f"{tool} is exempt from the MCP limit; not logged. {ledger.summary()}")
+        return 0
+    if refused is not None:
+        ledger.mark_refused(tool, file_key, node, refused, retry_after)
+    else:
+        ledger.ensure_room(tool)
+        ledger.record(mcp_entry(tool, file_key, node))
+    print(ledger.summary())
+    return 0
 
 
 @dataclass(slots=True)
@@ -1103,11 +1197,22 @@ def main() -> None:
     p.add_argument("--dry-run", action="store_true", help="print the Tier 1 calls a pull would make; spend none")
     p.add_argument("--again", action="store_true",
                    help=f"allow a pull within {REPEAT_PULL_MINUTES} min of the last one on the same target")
+    m = sub.add_parser("mcp", help="log a Figma MCP tool call before making it; with no --tool, print the count")
+    m.add_argument("--tool", help="MCP tool name, e.g. get_variable_defs")
+    m.add_argument("--file", dest="file_key", help="Figma file key")
+    m.add_argument("--node", help="node id, e.g. 70:926")
+    m.add_argument("--refused", metavar="ERROR", help="the call was refused: record the error instead of a call")
+    m.add_argument("--retry-after", type=int, help="the refused call's Retry-After, in seconds, if it gave one")
+    m.add_argument("--over-budget", action="store_true", help="allow a call past mcp_monthly_budget")
     args = ap.parse_args()
     root = snapshot_dir(args.dir)
     try:
         if args.cmd == "add":
             sys.exit(cmd_add(root, args.url, args.name, args.watch))
+        if args.cmd == "mcp":
+            budget = load_json(root / "targets.json", {}).get("mcp_monthly_budget", DEFAULT_MCP_BUDGET)
+            ledger = McpLedger(path=root / "mcp-ledger.json", budget=budget, allow_over=args.over_budget)
+            sys.exit(cmd_mcp(ledger, args.tool, args.file_key, args.node, args.refused, args.retry_after))
         cfg = load_config(root)
         if args.cmd == "drift":
             sys.exit(cmd_drift(root, select_targets(cfg, args.target), args.ref))
