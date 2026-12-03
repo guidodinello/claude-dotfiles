@@ -1,0 +1,70 @@
+#!/bin/bash
+# Pre-push gate: the same three checks as CI's Lint Skills job
+# (.github/workflows/lint-skills.yml), run before the push instead of after it.
+#   1. SKILL.md frontmatter parses  (.github/scripts/check-skill-frontmatter.py)
+#   2. docs/skills.md matches the skills directory (.github/scripts/check-skill-docs.py)
+#   3. markdownlint, only on the .md files the pushed commits change
+# The test suite stays in CI: it takes too long for every push.
+#
+# sync.sh points core.hooksPath at .githooks. Skip once with `git push --no-verify`.
+# The checks read the working tree, so uncommitted edits to a pushed file count.
+# A missing tool (pyyaml and uv, npx) skips its check with a warning: CI still gates.
+
+set -u
+
+ZERO=0000000000000000000000000000000000000000
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+warn() { printf 'pre-push: %s\n' "$*" >&2; }
+
+# Files changed by every pushed ref, newline separated, deduplicated.
+changed=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    [ "${local_sha}" = "${ZERO}" ] && continue # deleting a remote branch
+    if [ "${remote_sha}" = "${ZERO}" ] || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        # New branch, or a remote tip we do not have: diff against main.
+        base="$(git merge-base "${local_sha}" origin/main 2>/dev/null)" || base=""
+    else
+        base="${remote_sha}"
+    fi
+    if [ -n "${base}" ]; then
+        changed="${changed}$(git diff --name-only --diff-filter=ACMR "${base}" "${local_sha}" -- '*.md')"$'\n'
+    else
+        changed="${changed}$(git ls-files -- '*.md')"$'\n'
+    fi
+done
+md_files="$(printf '%s' "${changed}" | sort -u | while IFS= read -r f; do [ -n "${f}" ] && [ -f "${f}" ] && printf '%s\n' "${f}"; done)"
+
+status=0
+
+if python3 -c 'import yaml' 2>/dev/null; then
+    python3 .github/scripts/check-skill-frontmatter.py >/dev/null || {
+        python3 .github/scripts/check-skill-frontmatter.py >&2
+        status=1
+    }
+elif command -v uv >/dev/null 2>&1; then
+    out="$(uv run -q --script .github/scripts/check-skill-frontmatter.py 2>&1)" || {
+        printf '%s\n' "${out}" >&2
+        status=1
+    }
+else
+    warn "skipped the frontmatter check: needs pyyaml or uv"
+fi
+
+out="$(python3 .github/scripts/check-skill-docs.py 2>&1)" || {
+    printf '%s\n' "${out}" >&2
+    status=1
+}
+
+if [ -n "${md_files}" ]; then
+    if command -v npx >/dev/null 2>&1; then
+        pkg="$(grep -o 'markdownlint-cli@[0-9.]*' .github/workflows/lint-skills.yml | head -n 1)"
+        [ -n "${pkg}" ] || pkg="markdownlint-cli"
+        printf '%s\n' "${md_files}" | tr '\n' '\0' | xargs -0 npx --yes "${pkg}" || status=1
+    else
+        warn "skipped markdownlint: npx not found"
+    fi
+fi
+
+[ "${status}" -eq 0 ] || warn "blocked: fix the problems above, or push with --no-verify to skip"
+exit "${status}"

@@ -480,6 +480,27 @@ merge_settings() {
     prune_settings_backups "${dst}"
 }
 
+# This repo's git hooks live in .githooks (pre-push runs the Lint Skills checks).
+# Point core.hooksPath there, unless it already points somewhere else on purpose.
+# With "check" it only reports. The setting is per clone; worktrees share it.
+git_hooks_path() {
+    local current
+    git -C "${DOTFILES_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+    current="$(git -C "${DOTFILES_DIR}" config --get core.hooksPath 2>/dev/null || true)"
+    case "${current}" in
+        .githooks) return 0 ;;
+        "")
+            if [ "${1:-}" = "check" ]; then
+                log_warn "git hooks not enabled in this repo; ./sync.sh sets core.hooksPath to .githooks"
+            else
+                git -C "${DOTFILES_DIR}" config core.hooksPath .githooks
+                log_info "git hooks enabled: core.hooksPath = .githooks"
+            fi
+            ;;
+        *) log_warn "core.hooksPath is ${current}, not .githooks: this repo's pre-push hook does not run" ;;
+    esac
+}
+
 # Read-only report for `./sync.sh --check`: required tools, soft prerequisites,
 # and every link problem per target. Writes nothing (no mkdir, no marker, no
 # settings merge, no prune). Exit 1 when a required tool is missing or any
@@ -521,6 +542,8 @@ run_check() {
             log_warn "gentleman output style not installed in ${dst} (update-gentle-ai.sh installs it)"
         verify_links "${CLAUDE_SRC}" "${dst}" ".claude" "${expected}" info || status=1
     done
+
+    git_hooks_path check
 
     [ -d "${HOME}/.agents/skills" ] ||
         log_warn "$(display_path "${HOME}/.agents/skills") is missing (install ecosystem skills with npx skills)"
@@ -625,6 +648,8 @@ if [ "${#MERGE_FAILED[@]}" -gt 0 ]; then
         log_err "Settings merge failed for: ${failed_dst}"
     done
 fi
+
+git_hooks_path
 
 # Both failures are reported above before the run exits.
 if [ "${#LINK_FAILED[@]}" -gt 0 ] || [ "${#MERGE_FAILED[@]}" -gt 0 ]; then
