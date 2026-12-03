@@ -14,12 +14,15 @@ Orchestrate the implementation of <story id> subtasks with the orca CLI.
   The brief asks the worker to open the PR when done.
 - Plans: the orchestrator answers their questions; an approved plan is saved to
   <worktree>/.task-plan.md and handed to the coder (`wlaunch.py code`).
-- Base: <integration branch per repo, or the base branch for single-PR repos>.
-  Children merge into the integration branch with merge commits; one final <squash>
-  to <base branch> after the user validates.
-- Review: <review tool>. Then the worker addresses the comments. Then the orchestrator
-  merges into the integration branch.
-- The orchestrator may merge: <reviewed children into the integration branch>.
+- Base: the base branch for single-PR repos. For a repo with 2+ PRs, <stack / integration
+  branch> (§2).
+  Stack: each PR's base is the branch below it; the stack merges into <base branch> in one
+  pass once every PR is approved.
+  Integration branch: children merge into it with merge commits; one final <squash> to
+  <base branch> after the user validates.
+- Review: <review tool>. Then the worker addresses the comments. Then <the orchestrator
+  merges into the integration branch / the PR waits for the stack merge>.
+- The orchestrator may merge: <reviewed children into the integration branch / nothing>.
   The user keeps: <final merge to base, infra merges, anything waiting on sign-off>.
 ```
 
@@ -44,7 +47,27 @@ Orchestrate the implementation of <story id> subtasks with the orca CLI.
 - **Unregistered repo.** `orca repo add --path <repo>` first. Its first Claude session shows a folder-trust prompt: answer Down then Enter (`--text $'\x1b[B'`, then a bare Enter).
 - `git fetch` every repo before branching anything.
 
-## 2. Integration branch (only for a repo with 2+ PRs)
+## 2. Stack or integration branch (only for a repo with 2+ PRs)
+
+The profile names the shape. When it does not, choose by who merges:
+
+| Choose | When |
+|---|---|
+| **Stack** | A person reviews and merges every PR into the base anyway (a client repo, a reviewer outside the run), and the PRs form a chain |
+| **Integration branch** | The orchestrator may merge reviewed children unattended, or the story has parallel lanes the user validates together before anything reaches the base |
+
+With the stack shape, PRs that do not depend on each other skip the stack and target the base branch in parallel: a stack is a line, so stacking them makes one slow review block the rest.
+
+### Stack
+
+- Each dependent worker's worktree is created from the branch below it (`--base origin/<branch-below>`), and its PR's base is that branch. The diff then shows only that PR's change.
+- Once two PRs exist, link them, bottom to top: `gh stack link <pr> <pr>...`. It needs no local stack state, so it works with one worktree per worker. Add later PRs the same way.
+- A lower PR that changes after an upper one exists leaves the upper branches behind. From a spare checkout, `gh stack checkout <stack-number>` brings the stack down and `gh stack sync` does the cascading rebase and force-pushes (`--force-with-lease`). Run it only while the workers above are idle with nothing unpushed, then have each reset its worktree to its remote branch. A rebase rewrites the SHAs a live worker has checked out, so never run it under a worker that is mid-task.
+- Nothing merges until every PR is approved. Then `gh stack merge` merges the stack into the base in one all-or-nothing operation; GitHub checks the branch rules when it runs. This merge is the user's unless the profile delegates it.
+- No run has used this shape yet (written 3 Dec 2026 from `gh stack` v0.3.0's help). Fold what the first one teaches into the gotchas table.
+- Stacked PRs are a GitHub preview. If the org does not have them, keep the same branch layout without the link and merge bottom-up, one PR at a time: GitHub retargets the next PR when the merged branch is deleted. Check the retargeted diff before merging it.
+
+### Integration branch
 
 - Create it from the fetched remote base, never a local branch, **through the API, not `git push`**:
 
@@ -63,7 +86,7 @@ Orchestrate the implementation of <story id> subtasks with the orca CLI.
 
 ## 3. Waves
 
-- Derive waves from the tracker's task dependencies. Parallel lanes off the integration branch are fine. A dependent task branches from the integration branch **after its dependencies merged there**, never from a sibling branch, unless it stacks (below).
+- Derive waves from the tracker's task dependencies. With the stack shape, a dependent task branches from the branch below it and an independent task from the base; the rest of this section is the integration-branch shape. Parallel lanes off the integration branch are fine. A dependent task branches from the integration branch **after its dependencies merged there**, never from a sibling branch, unless it stacks (below).
 - A consumer task (e.g. front end) of an API built in the same wave: start both, have the consumer state its "Assumed contract" in its plan, and reconcile it against the producer's plan before approving either. The drift happens every time.
 - **Stacking on a reviewed but unmerged sibling.** Waiting for every merge stalls the waves. The dependent brief gets a Step 0 `git merge --no-ff origin/<sibling>` (merge commit, never rebase); its PR base stays the integration branch. Consequences:
   - Until the sibling merges, the stacked PR's diff includes the sibling's commits. Review it after the sibling merges, or pass the sibling as the review tool's diff base.
@@ -151,12 +174,14 @@ python3 -I <home>/.claude/skills/orca-orchestration/scripts/wlaunch.py start <wo
    - Check the posted reviews (`gh api repos/<owner>/<repo>/pulls/<n>/reviews`) against the tool's output. If a review is void, say so in a PR comment so nobody reads it as approval.
    - If every model returns zero findings on a large PR, say so; do not silently substitute another review.
 4. **Address:** tell the worker to run the comment-addressing pass. Review models often claim something is missing or broken when it is not; the worker verifies and declines with evidence.
-5. **Merge** into the integration branch once every thread has a reply: `gh pr merge <n> --merge`. Count the threads yourself; a worker's "declined N, fixed M" summary may not add up. For a child built without its latest siblings, run §3's merge-and-check first.
+5. **Merge** (integration-branch shape; in a stack the PR waits for the stack merge in §9) into the integration branch once every thread has a reply: `gh pr merge <n> --merge`. Count the threads yourself; a worker's "declined N, fixed M" summary may not add up. For a child built without its latest siblings, run §3's merge-and-check first.
 6. **Tracker statuses:** apply the profile's rules. Automations that move tasks on any merge (even into an integration branch) need a reset, and may fire again minutes later: reset right after the merge, then sweep every task and story once more before reporting.
 7. **Stop that worker's per-worktree stack** right after its PR merges (profile command; reversible). Idle stacks eat CPU and memory while other workers run suites. Keep the main checkout's stack for the final pass.
 8. **Worker gone** (a session restart kills its process): small follow-ups can be done by the orchestrator in a spare worktree, on a new branch off the integration branch.
 
 ## 9. Verification and ship
+
+Stack shape: in steps 1 and 3 read "integration branch" as the top branch of the stack, which holds every PR's change; step 3 is `gh stack sync`, and step 5 is `gh stack merge` once every PR is approved.
 
 1. **Run it locally** on the main checkouts, switched to the integration branches, with the profile's install, migrate and dev commands. The first full pre-push from a main checkout can surface env-dependent tests that fresh worktrees never hit.
 2. **Screenshots** of the result go into the docs location the profile names.

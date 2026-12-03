@@ -48,12 +48,13 @@ Profile and index for orchestrated implementer runs on <project>. Method: the `o
 
 ### Branches and merges
 
+- **Multi-PR shape** (method §2): <stack / integration branch / never, every PR targets the base>
 - **Integration branch rule**: <only when a repo gets 2+ PRs for the story / always / never>
 - **Integration branch name**: <e.g. feature/<ticket-id>/<slug>>
 - **Child branch name and hook regex**: <allowed types per repo, e.g. `feature|bugfix|...`; how many path segments automations expect>
 - **Child → integration merge**: <merge commit>
 - **Integration → base merge**: <squash, by whom>
-- **Merges the orchestrator may do**: <reviewed children into the integration branch>
+- **Merges the orchestrator may do**: <reviewed children into the integration branch / none (stack shape)>
 - **Merges reserved for the user**: <final merge to base, infra repos, anything waiting on sign-off>
 - **CI scope**: <which PR bases trigger CI; children targeting the integration branch may get none>
 - **Ship order across repos**: <default order, and when a wire-contract change forces one window>
@@ -156,9 +157,9 @@ Name the file after the repo key used in `ids.json`.
 
 <the confirmed contract from method §0>
 
-## Integration branches
+## Stacks or integration branches
 
-| Repo | Branch | PR | Ship order |
+| Repo | Branch (integration, or top of the stack) | PR | Ship order |
 |---|---|---|---|
 
 ## Waves

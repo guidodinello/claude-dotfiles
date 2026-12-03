@@ -243,7 +243,9 @@ python3 -I ~/.claude/skills/dev-docs-index/scripts/check_index.py   # defaults t
 
 It prints one `<path>: <problem>` line per gap and exits 1 when there are any. It checks
 what a missing-README scan can't: a README that exists but no longer lists a subfolder,
-doc or script next to it, and relative links in a README that no longer resolve. Folders
+doc or script next to it, and relative links in a README that no longer resolve. It also
+flags an empty folder, and a table that lists more than 15 subfolders with no State or
+Status column: group those by topic or add the column. Folders
 of code, generated HTML or data only don't need a README (rule 5). The script's docstring
 has the exact rules. A Stop hook (`~/.claude/hooks/dev-docs-index-check.py`) runs it at the end
 of a turn when a doc or script under `my-dev-things/` changed this session, and blocks that
