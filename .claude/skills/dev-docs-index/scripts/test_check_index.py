@@ -122,6 +122,28 @@ class CheckTreeTest(unittest.TestCase):
         self.write("logs/README.md", "")
         self.assertEqual(self.findings(), [])
 
+    def test_empty_folder_is_a_finding(self) -> None:
+        self.write("README.md", "index")
+        (self.root / "shots-").mkdir()
+        self.assertEqual(self.findings(), ["ROOT/shots-: empty folder"])
+
+    def _flat_index(self, header: str) -> None:
+        names = [f"inv-{i:02d}" for i in range(ci.MAX_FLAT_SUBFOLDERS + 1)]
+        rows = "".join(f"| `{n}/` | x | y |\n" for n in names)
+        self.write("README.md", f"{header}\n|---|---|---|\n{rows}")
+        for n in names:
+            self.write(f"{n}/README.md", "`doc.md`")
+            self.write(f"{n}/doc.md")
+
+    def test_long_flat_table_of_subfolders_is_a_finding(self) -> None:
+        self._flat_index("| Path | Ticket | What |")
+        self.assertEqual(len(self.findings()), 1)
+        self.assertIn("one table lists 16 subfolders", self.findings()[0])
+
+    def test_long_table_with_a_state_column_passes(self) -> None:
+        self._flat_index("| Run | State | What |")
+        self.assertEqual(self.findings(), [])
+
 
 class MainTest(unittest.TestCase):
     def test_exit_codes(self) -> None:
@@ -131,7 +153,6 @@ class MainTest(unittest.TestCase):
             self.assertEqual(ci.main([tmp]), 1)
             (root / "README.md").write_text("index")
             self.assertEqual(ci.main([tmp]), 0)
-
 
 if __name__ == "__main__":
     unittest.main()

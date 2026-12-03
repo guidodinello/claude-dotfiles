@@ -17,6 +17,10 @@ one, the checks are:
     backticked glob that ends in one of those suffixes, such as `*-daily.md`
   - every relative markdown link in it resolves (percent-escapes decoded; links inside
     code spans and fenced blocks are examples, not links, and are skipped)
+  - no single table lists more than MAX_FLAT_SUBFOLDERS subfolders, unless the table has
+    a State or Status column (a list that long needs grouping, or a state to scan by)
+
+An empty folder is always a finding, with or without a README: nothing can index it.
 
 A `.index-ignore` file in any folder lists glob patterns, one per line (`#` comments),
 matched against paths relative to that folder. A match is skipped by every check, and a
@@ -35,6 +39,8 @@ from urllib.parse import unquote
 NAV_SUFFIXES = {".md", ".sh", ".py", ".mjs", ".html"}
 ALWAYS_SKIPPED = {"node_modules", "__pycache__", ".git", ".venv"}
 IGNORE_FILE = ".index-ignore"
+MAX_FLAT_SUBFOLDERS = 15
+STATE_COLUMNS = {"state", "status"}
 CODE = re.compile(r"^(```|~~~).*?^\1[^\n]*$|`[^`\n]*`", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
@@ -81,6 +87,36 @@ def mentioned(name: str, text: str, globs: list[str]) -> bool:
     return name in text or any(fnmatch.fnmatch(name, g) for g in globs)
 
 
+def tables(text: str) -> list[list[str]]:
+    """The markdown tables in text, each as its lines; the first line is the header."""
+    found: list[list[str]] = []
+    current: list[str] = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            current.append(line)
+        elif current:
+            found.append(current)
+            current = []
+    if current:
+        found.append(current)
+    return found
+
+
+def has_state_column(header: str) -> bool:
+    return any(cell.strip(" *`").lower() in STATE_COLUMNS for cell in header.split("|"))
+
+
+def widest_flat_table(text: str, subfolders: list[str]) -> int:
+    """The most subfolders any one table without a State/Status column lists."""
+    widest = 0
+    for table in tables(text):
+        if has_state_column(table[0]):
+            continue
+        rows = sum(1 for row in table[1:] if any(f"{name}/" in row for name in subfolders))
+        widest = max(widest, rows)
+    return widest
+
+
 def check_tree(root: Path) -> list[str]:
     findings: list[str] = []
     ignores = Ignores()
@@ -90,6 +126,8 @@ def check_tree(root: Path) -> list[str]:
         needs one."""
         ignores.load(folder)
         entries = sorted(folder.iterdir())
+        if not entries and folder != root:
+            findings.append(f"{folder}: empty folder")
         subdirs = [
             p for p in entries
             if p.is_dir() and not p.is_symlink() and p.name not in ALWAYS_SKIPPED
@@ -113,6 +151,12 @@ def check_tree(root: Path) -> list[str]:
         for f in nav_files:
             if not mentioned(f.name, text, globs):
                 findings.append(f"{readme}: does not name {f.name}")
+        flat = widest_flat_table(text, [d.name for d in needing])
+        if flat > MAX_FLAT_SUBFOLDERS:
+            findings.append(
+                f"{readme}: one table lists {flat} subfolders with no State or Status "
+                f"column (max {MAX_FLAT_SUBFOLDERS}): group them or add the column"
+            )
         for target in LINK.findall(CODE.sub("", text)):
             if SCHEME.match(target):
                 continue
