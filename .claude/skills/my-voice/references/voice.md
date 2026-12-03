@@ -88,6 +88,8 @@ is public).
 - End a long message with an offer, not a sign-off ("happy to take care of any of this if you
   want us to", "happy to answer any questions").
 - Handing work over: lead with the value (a concrete finding, what it prevents), once.
+- When the reader has to act somewhere (review a PR, edit a setting, open a dashboard), link straight to
+  that place so they act in one click. Fewer steps for them is the point (2 Dec 2026).
 - In a group message, ask the group ("what do you guys think?"). Don't name who owes something in
   front of others.
 - When giving a date, ground it in what is left and who owns the open pieces.
