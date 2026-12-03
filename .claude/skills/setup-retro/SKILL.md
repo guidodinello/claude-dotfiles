@@ -41,12 +41,14 @@ product-repo PRs unless the user says so.
    off the stated base branch.
 1. **Collect.** Run the renderer from `find-session` (add one `--also-prefix` per worktree root
    outside the repo, e.g. Orca's `~/orca/workspaces/<repo>`, or worker sessions are missed):
+
    ```bash
    python3 "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/find-session/scripts/render_session.py" \
      --repo "$(git rev-parse --show-toplevel)" --also-prefix <worktree-root> \
      --config-dir "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
      --out <scratchpad>/retro --exclude <full-current-session-id> --count 5
    ```
+
    Plan readers from the manifest: one per chunk of a large session, one per group of small
    sessions (≤ ~250 KB together).
 2. **Read.** Spawn readers with the reader brief.
