@@ -35,6 +35,7 @@ python3 -I <home>/.claude/skills/orca-orchestration/scripts/<script>.py ...
 | `wwatch2.py [--follow] <minutes> <worker>...` | Block until READY (plan or question), PR (the worker's own `gh pr create`), IDLE, STUCK, NOTRANSCRIPT, DEAD (no live claude in the worktree; a reviewer session there hides it) or TIMEOUT. One-shot: run it in the background. `--follow`: one line per event, each once; run it under Monitor |
 | `../babysit-prs/scripts/watch.py -R <repo> --pr <n>... --agent <id>...` | Durable watcher for PRs (merged, review, label, failed check, conflict) and herdr agents, one line per event, re-arms itself. Use it instead of any hand-written `seq`/`sleep` loop. Flags and rules: the babysit-prs skill, "Loop until clear". Invoke as `python3 -I <home>/.claude/skills/babysit-prs/scripts/watch.py ...` |
 | `wplan.py <worker>` | Print the latest `ExitPlanMode` plan |
+| `repo_facts.py <owner/repo[@branch]>...` | Live GitHub facts per repo (archived, merge methods, approvals, required checks, workflows), read-only, to compare with the profile's repo table |
 | `fb.sh <handle> "<text>"` | Pick "Tell Claude what to change" (option 3) on the plan menu and submit one short line |
 | `tread.sh <handle> [lines]` | Tail an Orca terminal. Noisy for TUIs; prefer the transcript |
 | `make-brief.py <run-dir> <task-key>` | Generate `.task-brief.md` from the run folder. A template: copy and adapt per project |
@@ -60,9 +61,9 @@ python3 -I <home>/.claude/skills/orca-orchestration/scripts/<script>.py ...
 |---|---|
 | Docs folder missing | Bootstrap mode |
 | Docs folder present | Run mode |
-| A repo gets 2+ PRs for the story | Integration branch for that repo (see method §1) |
+| A repo gets 2+ PRs for the story | The shape the profile names, stack or integration branch (see method §2) |
 | A repo gets a single PR | It targets the base branch directly, no integration branch |
-| A dependency is reviewed but not merged | Stack the dependent on it (merge commit in brief Step 0); PR base stays the integration branch |
+| A dependency is reviewed but not merged | Stack shape: branch the dependent from it, PR base is that branch. Integration shape: merge it in brief Step 0 (merge commit); PR base stays the integration branch |
 | A dependency is neither reviewed nor merged | Wait; do not launch the dependent |
 | New screen or sizeable UI change, and the profile enables design sign-off | Mockup and user sign-off before approving that worker's plan |
 | Worker plan re-presented without your answers | Do not approve; point it at the answers file again |
@@ -89,8 +90,8 @@ Do not assume whether `my-dev-things/` is committed or gitignored.
 
 ### Run (folder present)
 
-1. Read the folder: the profile, `brief-rules/`, `gotchas.md`, and the latest run when resuming.
-2. Confirm the kickoff contract with the user (method §0), then follow [references/method.md](references/method.md): pre-flight, integration branches, waves, optional design sign-off, launch, briefs, supervision loop, review and merge, verification and ship, cleanup.
+1. Read the folder: the profile, `brief-rules/`, `gotchas.md`, and the latest run when resuming. Then run `repo_facts.py` on the repos the run touches and compare with the profile's repo table: fix the profile where it differs, and stop to ask the user when a repo is archived or missing.
+2. Confirm the kickoff contract with the user (method §0), then follow [references/method.md](references/method.md): pre-flight, stack or integration branch, waves, optional design sign-off, launch, briefs, supervision loop, review and merge, verification and ship, cleanup.
 3. Keep `runs/YYYY-MM-DD-<story>/README.md` current as you go: waves, workers, decisions made on the user's behalf, PRs, statuses.
 4. Fold every new lesson into `gotchas.md` and, if a profile field was wrong or missing, the profile.
 
