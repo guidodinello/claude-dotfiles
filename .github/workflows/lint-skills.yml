@@ -15,6 +15,9 @@
 #      or a `/skill-name` reference in the docs that points at a skill that is
 #      gone. Checked by .github/scripts/check-skill-docs.py, which also runs
 #      locally from the repo root.
+#
+# The pre-push hook (.githooks/pre-push) runs the same three checks before a
+# push, markdownlint only on the .md files the push changes. Keep them in step.
 #   3. markdownlint drift -- .markdownlint.json here mirrors fitted's, because
 #      fitted lints markdown (diff-scoped, pre-push and CI) and this repo feeds
 #      it. Default markdownlint rules are the wrong baseline, not a stricter
@@ -34,6 +37,8 @@ on:
       - '.markdownlint.json'
       - '.github/workflows/lint-skills.yml'
       - '.github/scripts/check-skill-docs.py'
+      - '.github/scripts/check-skill-frontmatter.py'
+      - '.githooks/**'
       - '**/*.md'
   push:
     branches: [main]
@@ -43,6 +48,8 @@ on:
       - '.markdownlint.json'
       - '.github/workflows/lint-skills.yml'
       - '.github/scripts/check-skill-docs.py'
+      - '.github/scripts/check-skill-frontmatter.py'
+      - '.githooks/**'
       - '**/*.md'
 
 permissions:
@@ -58,34 +65,7 @@ jobs:
       - name: Validate SKILL.md frontmatter
         run: |
           pip install --quiet 'pyyaml==6.0.4'
-          python3 - <<'PY'
-          import glob, sys, yaml
-
-          failed = []
-          files = sorted(glob.glob('.claude/skills/*/SKILL.md'))
-          if not files:
-              sys.exit('No SKILL.md files found -- has the layout changed?')
-
-          for path in files:
-              text = open(path, encoding='utf-8').read()
-              if not text.startswith('---'):
-                  failed.append((path, 'no frontmatter block'))
-                  continue
-              block = text.split('---')[1]
-              try:
-                  data = yaml.safe_load(block)
-              except yaml.YAMLError as exc:
-                  failed.append((path, str(exc).splitlines()[0]))
-                  continue
-              for key in ('name', 'description'):
-                  if not (isinstance(data, dict) and data.get(key)):
-                      failed.append((path, f'missing or empty `{key}`'))
-
-          for path, why in failed:
-              print(f'{path}: {why}')
-          print(f'\nchecked {len(files)} skills, {len(failed)} problem(s)')
-          sys.exit(1 if failed else 0)
-          PY
+          python3 .github/scripts/check-skill-frontmatter.py
 
       - name: Check docs match the skills directory
         run: python3 .github/scripts/check-skill-docs.py
