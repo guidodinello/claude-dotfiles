@@ -60,7 +60,7 @@ Pushing first overwrites your edit with the older global version.
 
 Required (`./sync.sh --check` reports a missing one):
 
-- `git`, `jq` and `python3` (3.14 or newer: the hooks and skill scripts rely on its lazy annotations). `sync.sh` refuses to run without `jq`; `--check` reports it instead.
+- `git`, `jq` and `python3` (3.14 or newer: the hooks and skill scripts rely on its lazy annotations, and fail to load on an older `python3`). `sync.sh` refuses to run without `jq`; `--check` reports it instead.
 
 Assumed, not shipped (`--check` warns when one is missing; nothing fails):
 

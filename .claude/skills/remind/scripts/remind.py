@@ -19,8 +19,6 @@ WHEN is a date (2026-12-01, which means 09:00), a local datetime (2026-12-01T14:
 duration from now (3h, 2d, 1w).
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os
@@ -41,7 +39,6 @@ DURATION_UNITS = {"h": "hours", "d": "days", "w": "weeks"}
 SCRIPT = Path(__file__).absolute()
 
 
-# No slots=True: it needs Python 3.10, and the hook must load on stock macOS python3 (3.9).
 @dataclass
 class Reminder:
     id: str
