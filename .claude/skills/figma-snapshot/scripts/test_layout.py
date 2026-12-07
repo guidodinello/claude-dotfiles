@@ -81,7 +81,23 @@ class LayoutTest(unittest.TestCase):
         text = "\n".join(fs.screen_layout(deep, LIB))
         self.assertIn(f"L{fs.LAYOUT_DEPTH_MAX}", text)
         self.assertNotIn(f"L{fs.LAYOUT_DEPTH_MAX + 1}", text)
-        self.assertIn("more levels below", text)
+        self.assertIn("children not shown (depth cap)", text)
+
+
+class GridAndEdgeCasesTest(unittest.TestCase):
+    def test_grid_shows_tracks_and_gaps(self):
+        grid = {"id": "g", "name": "Grid", "type": "FRAME", "layoutMode": "GRID", "gridColumnCount": 3,
+                "gridRowCount": 2, "gridColumnGap": 16, "gridRowGap": 8, "itemSpacing": 0, "children": []}
+        self.assertEqual(fs.screen_layout(grid, LIB)[1], "Grid (grid, 3 cols, 2 rows, col-gap 16, row-gap 8)")
+
+    def test_shadow_without_color_does_not_crash(self):
+        node = {"id": "s", "name": "S", "type": "FRAME",
+                "effects": [{"type": "DROP_SHADOW", "offset": {"x": 0, "y": 1}, "radius": 2}]}
+        self.assertIn("`?`", fs.effect_lines(node, LIB.tokens)[0])
+
+    def test_fixed_box_text_is_the_unmarked_default(self):
+        self.assertEqual(fs.text_details({"textAutoResize": "NONE"}), "")
+        self.assertEqual(fs.text_details({"textAutoResize": "HEIGHT"}), " fixed-width")
 
 
 class InstancesTest(unittest.TestCase):

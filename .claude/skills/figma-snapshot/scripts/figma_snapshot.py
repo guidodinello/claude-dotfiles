@@ -445,8 +445,6 @@ def text_details(st: dict) -> str:
         out += f" truncate {st['maxLines']} lines" if st.get("maxLines") else " truncate"
     elif st.get("textAutoResize") == "HEIGHT":
         out += " fixed-width"
-    elif st.get("textAutoResize") in (None, "NONE"):
-        out += " fixed-box"
     if ps := st.get("paragraphSpacing"):
         out += f" paragraph-gap {ps:g}"
     return out
@@ -464,7 +462,7 @@ def effect_lines(n: Node, tokens: Tokens) -> list[str]:
                 else "token" if e.get("boundVariables") else "raw")
         if e["type"].endswith("SHADOW"):
             off = e.get("offset") or {}
-            color = paint_hex({"type": "SOLID", "color": e.get("color") or {}}) or "?"
+            color = paint_hex({"type": "SOLID", "color": e["color"]}) if isinstance(e.get("color"), dict) else "?"
             lines.append(f"{EFFECT_KIND[e['type']]} x {off.get('x', 0):g} y {off.get('y', 0):g} "
                          f"blur {e.get('radius', 0):g} spread {e.get('spread', 0) or 0:g} `{color}` ({mark})")
         else:
@@ -472,7 +470,7 @@ def effect_lines(n: Node, tokens: Tokens) -> list[str]:
     if (op := n.get("opacity")) is not None and op < 0.995:
         lines.append(f"Opacity {op:.0%} ({tokens.mark(n, 'opacity')})")
     if n.get("blendMode") and n["blendMode"] not in QUIET_BLEND:
-        lines.append(f"Blend {n['blendMode'].lower().replace('_', '-')}")
+        lines.append(f"Blend {clean(n['blendMode'], 30).lower().replace('_', '-')}")
     return lines
 
 
@@ -540,10 +538,17 @@ def layout_line(n: Node, lib: Library) -> str:
     bits = []
     if mode := LAYOUT_MODE.get(n.get("layoutMode", "")):
         bits.append(mode + (" wrap" if n.get("layoutWrap") == "WRAP" else ""))
+    if mode == "grid":
+        tracks = [f"{n[k]:g} {label}" for k, label in (("gridColumnCount", "cols"), ("gridRowCount", "rows"))
+                  if isinstance(n.get(k), (int, float))]
+        gaps = [f"{label} {bound(n, k, n[k], lib.tokens)}" for k, label in (("gridColumnGap", "col-gap"),
+                                                                             ("gridRowGap", "row-gap"))
+                if n.get(k)]
+        bits += tracks + gaps
     if "layoutSizingHorizontal" in n:
         bits.append(f"{sizing(n, 'Horizontal')} × {sizing(n, 'Vertical')}")
     if mode:
-        if gap := n.get("itemSpacing"):
+        if mode != "grid" and (gap := n.get("itemSpacing")):
             bits.append(f"gap {bound(n, 'itemSpacing', gap, lib.tokens)}")
         if n.get("layoutWrap") == "WRAP" and (row_gap := n.get("counterAxisSpacing")):
             bits.append(f"row-gap {bound(n, 'counterAxisSpacing', row_gap, lib.tokens)}")
@@ -578,7 +583,7 @@ def screen_layout(screen: Node, lib: Library) -> list[str]:
         if n["type"] == "INSTANCE" or not kids:
             return [line]
         if depth >= LAYOUT_DEPTH_MAX:
-            return [line, f"  … {len(kids)} more levels below, see nodes.json"]
+            return [line, f"  … {len(kids)} children not shown (depth cap), see nodes.json"]
         rows: list[list[str]] = []
         counts: list[int] = []
         for c in kids:
@@ -724,7 +729,7 @@ def group_readme(g: Group, lib: Library, subdirs: list[Path], comments: list[str
         if notes := screen_components(s, lib.docs):
             lines += ["Component notes (the designer's description of each component):", ""] + notes + [""]
         lines += ["Layout (one line per frame: direction, width × height as fill/hug/px, gap, padding, alignment; "
-                  "`16(Space/4)` is a value bound to a Figma variable, `[Set: props]` a component instance. "
+                  "`16(Space/4)` is a value bound to a Figma variable, a bare number is raw, `[Set: props]` a component instance. "
                   "`clip`: overflow hidden):", ""]
         lines += screen_layout(s, lib) + [""]
         if styles := screen_styles(s, lib.tokens):
