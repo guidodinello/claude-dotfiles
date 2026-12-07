@@ -105,7 +105,7 @@ Orca behavior to account for: the Archive Script runs only on `orca worktree rm 
 | `is_tracked` / `ensure_git_exclude` / `skip_worktree` | Keep local state out of commits |
 | `link_excluded <dir> <target> <name>` / `link_workspace_context <dir> <ws> [notes]` | Excluded symlinks; never over a real or tracked file |
 | `record_bootstrap_status <dir>` | Tee the run to `.bootstrap.log`, write `.bootstrap-status` (`OK` / `FAILED exit=<n>`) |
-| `use_repo_node <dir>` | `.nvmrc` via nvm, corepack prompts off |
+| `use_repo_node <dir>` | `.nvmrc` via fnm (nvm when fnm is missing), corepack prompts off |
 | `wait_for_docker [timeout]` / `wait_for_http <url> [timeout] [code]` | Readiness waits |
 | `log` / `warn` / `die` / `require_cmd` | Output and preconditions |
 
