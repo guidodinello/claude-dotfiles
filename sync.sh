@@ -508,7 +508,7 @@ git_hooks_path() {
 run_check() {
     local status=0 tool dst expected targets=()
 
-    for tool in jq python3 git; do
+    for tool in jq python3.14 git; do
         if ! command -v "${tool}" >/dev/null 2>&1; then
             log_err "Required tool missing: ${tool}"
             status=1

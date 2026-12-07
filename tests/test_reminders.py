@@ -94,7 +94,7 @@ class HookDeliveryTest(ReminderTestCase):
         first = self.hook_run("SessionStart", OWNER)
         self.assertIn("Reminder `r1` is due", first)
         self.assertIn(f"Read {self.plan}#after-reset", first)
-        self.assertIn(f"python3 -I {self.remind_script} done r1", first)
+        self.assertIn(f"python3.14 -I {self.remind_script} done r1", first)
         self.assertEqual(self.stored()["delivered_to"], [OWNER])
 
         second = self.hook_run("SessionStart", OWNER)
@@ -141,7 +141,7 @@ class HookDeliveryTest(ReminderTestCase):
         out = self.hook_run("SessionStart", OWNER)
         self.assertEqual(
             out.strip(),
-            f"session_id: {OWNER} (remind command: python3 -I {self.remind_script})",
+            f"session_id: {OWNER} (remind command: python3.14 -I {self.remind_script})",
         )
 
     def test_a_missing_plan_file_is_reported_not_dropped(self) -> None:
