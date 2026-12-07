@@ -24,9 +24,10 @@ This is a convenience check, not a policy control, so it fails open: bad input, 
 unreadable transcript, a missing checker or any error exits 0 and never keeps Claude from
 stopping. `stop_hook_active` (already continuing because of a Stop hook) also exits 0, so
 it blocks at most once per turn and can never loop.
-"""
 
-from __future__ import annotations
+It needs Python 3.14: on an older `python3` the script can fail while loading, before
+any of this handling runs, and the Stop hook then reports an error.
+"""
 
 import json
 import os

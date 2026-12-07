@@ -20,8 +20,6 @@ Usage:
   aa_frontier.py report [--snapshot PATH] [--previous PATH] [--svg PATH] [--all-creators] [--show-dominated]
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime as dt
 import html

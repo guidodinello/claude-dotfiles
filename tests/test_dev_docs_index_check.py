@@ -3,8 +3,6 @@
 Builds a throwaway config dir that mirrors the synced layout (hooks/ next to skills/), so
 the hook finds check_index.py the way it does under ~/.claude."""
 
-from __future__ import annotations
-
 import json
 import os
 import shutil

@@ -22,8 +22,6 @@ unexpected error at SessionStart prints `reminders hook error: <type>`. A hook t
 quietly would mean reminders never fire, which is the problem it exists to solve.
 """
 
-from __future__ import annotations
-
 import json
 import sys
 from datetime import datetime

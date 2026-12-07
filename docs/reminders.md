@@ -43,7 +43,7 @@ A reminder brings the plan back on its own, in the right session, once it is due
 
 ## Record
 
-JSON, because the hook uses only the Python standard library, which has no YAML parser. Both scripts run on stock macOS `python3` (3.9), so no `@dataclass(slots=True)` (3.10+); a test runs them under `/usr/bin/python3` when it is 3.9.
+JSON, because the hook uses only the Python standard library, which has no YAML parser.
 
 ```json
 {

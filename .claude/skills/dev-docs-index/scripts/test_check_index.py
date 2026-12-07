@@ -1,7 +1,5 @@
 """Unit tests for check_index.py. Run: python3 -I test_check_index.py."""
 
-from __future__ import annotations
-
 import os
 import sys
 import tempfile

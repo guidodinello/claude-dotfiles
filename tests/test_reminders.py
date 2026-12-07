@@ -6,8 +6,6 @@ file a symlink into the repo, the way sync.sh links them into ~/.claude. The sym
 matter: both scripts must derive <config>/reminders and <config>/projects from the linked
 path, not from the repo file the link points to."""
 
-from __future__ import annotations
-
 import json
 import subprocess
 import sys
@@ -230,32 +228,6 @@ class HookDeliveryTest(ReminderTestCase):
         self.assertEqual(
             len({line for line in (first + second).splitlines() if "is due:" in line}), delivered
         )
-
-    @unittest.skipUnless(
-        Path("/usr/bin/python3").exists()
-        and subprocess.run(
-            ["/usr/bin/python3", "-c", "import sys; sys.exit(sys.version_info >= (3, 10))"]
-        ).returncode
-        == 0,
-        "needs the stock macOS python3 (3.9)",
-    )
-    def test_hook_and_cli_run_on_python_3_9(self) -> None:
-        self.add("2000-01-01")
-        payload = {"hook_event_name": "SessionStart", "session_id": OWNER, "cwd": str(self.project)}
-        result = subprocess.run(
-            ["/usr/bin/python3", "-I", str(self.hook)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotIn("reminders hook error", result.stdout)
-        self.assertIn("Reminder `r1` is due", result.stdout)
-        listing = subprocess.run(
-            ["/usr/bin/python3", "-I", str(self.remind_script), "list"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(listing.returncode, 0, listing.stderr)
 
     def test_bad_stdin_exits_cleanly(self) -> None:
         result = subprocess.run(

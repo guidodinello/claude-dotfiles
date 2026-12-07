@@ -339,6 +339,12 @@ from typing import Optional, List, Dict
 def process(items: List[int], mapping: Dict[str, int]) -> Optional[str]: ...
 ```
 
+Do not add `from __future__ import annotations` when the project's
+`requires-python` floor is 3.14 or higher: annotations are evaluated lazily by
+default there (PEP 649), so forward references work without it. Add it only
+when the code must run on an interpreter below 3.14 and needs it, and say why
+in a comment next to it.
+
 ---
 
 ## Dataclasses and immutability
