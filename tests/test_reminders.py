@@ -288,7 +288,7 @@ class RemindCliTest(ReminderTestCase):
         self.assertFalse((self.store / "r1.json").exists())
         done = json.loads((self.store / "done" / "r1.json").read_text())
         self.assertEqual(done["status"], "done")
-        self.assertNotIn("r1", self.hook_run("SessionStart", OTHER).replace(OTHER, ""))
+        self.assertNotIn("`r1`", self.hook_run("SessionStart", OTHER))
 
     def test_plan_path_names_a_file_in_the_store_plans_folder(self) -> None:
         result = self.remind("plan-path", "r1")
