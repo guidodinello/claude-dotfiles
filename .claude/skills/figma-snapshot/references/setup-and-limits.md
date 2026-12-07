@@ -116,6 +116,17 @@ Each screen also gets Component notes: the designer's description of each compon
 
 Regenerating the READMEs after a skill update costs no Tier 1 call: `pull --force --nodes-json <dir>/<target>/nodes.json --no-render`. Run it only when `check` says unchanged: otherwise `state.json` records the new file version against the old `nodes.json`, and the next `pull` misses the changes.
 
+## Compare
+
+`compare` reads both PNGs with a small stdlib PNG reader (8-bit gray, RGB or RGBA, not interlaced: what Figma exports and browsers screenshot). A 750×1560 screen decodes in about 0.2 s, and a full comparison takes 2 to 6 s, so no Pillow or Node dependency is needed. Transparency is flattened onto white.
+
+- Pixels match when their YIQ color distance (the measure pixelmatch uses, 0 to 1) is at most `--threshold` (default 0.1).
+- A differing pixel counts as anti-aliasing or a one-pixel shift, not a difference, when each image's color appears among the other image's 8 neighbours of that pixel. `--strict` turns that off.
+- The compared area is the union of both images (after `--crop`, then `--offset`). Pixels that only one image covers count as different, so a size difference shows up instead of being scaled away.
+- Differing pixels are grouped on a 16 px grid into regions (touching cells join), each listed with its box in image pixels and CSS pixels (÷ 2) and the share of its pixels that differ. Largest first, up to 20.
+- Files: `<shot>.compare-side.png`, `<shot>.compare-overlay.png`, `<shot>.compare-diff.png`, `<shot>.compare.md`.
+- A negative offset needs the `=` form, `--offset=-5,-3`, so argparse doesn't read it as an option.
+
 ## Rate limits
 
 Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/rate-limits), read 18 Nov 2026.

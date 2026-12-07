@@ -9,6 +9,7 @@
                           [--dry-run] [--again]     print the Tier 1 calls it would make / allow a repeat pull
   figma_snapshot.py drift [target]                  offline: compare the snapshot's tokens with the code's CSS
   figma_snapshot.py comments [target]               Tier 2 only: fetch the file's comments into the READMEs
+  figma_snapshot.py compare <shot.png> <design>     offline: diff an implementation screenshot against a snapshot PNG
 
   figma_snapshot.py mcp --tool T [--file K] [--node N]   log a Figma MCP call before making it; refuses at the cap
   figma_snapshot.py mcp --tool T ... --refused ERROR     record that the MCP refused that call
@@ -31,6 +32,7 @@ import json
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -38,6 +40,7 @@ import typing
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1184,6 +1187,341 @@ def run_drift(t: dict, troot: Path, root: Path, ref: str | None = None) -> None:
     print(f"{t['name']}: {summary} (see {out})")
 
 
+COMPARE_THRESHOLD = 0.1
+COMPARE_CELL_PX = 16
+COMPARE_GAP_PX = 16
+COMPARE_REGIONS_MAX = 20
+YIQ_MAX_DELTA = 35215
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
+DIFF_RED = (230, 30, 40)
+AA_YELLOW = (250, 200, 0)
+IGNORED_BLUE = (205, 225, 250)
+BOX_MAGENTA = (200, 0, 200)
+
+
+@dataclass(slots=True)
+class Image:
+    """8-bit RGB, 3 bytes a pixel, row by row; transparency is flattened onto white."""
+    width: int
+    height: int
+    rgb: bytearray
+
+    def at(self, x: int, y: int) -> tuple[int, int, int] | None:
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return None
+        i = (y * self.width + x) * 3
+        return self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]
+
+
+def png_unfilter(raw: bytes, height: int, stride: int, bpp: int) -> bytearray:
+    out = bytearray(height * stride)
+    prev = bytearray(stride)
+    pos = 0
+    for y in range(height):
+        kind, line = raw[pos], bytearray(raw[pos + 1:pos + 1 + stride])
+        pos += 1 + stride
+        if kind == 1:
+            for x in range(bpp, stride):
+                line[x] = (line[x] + line[x - bpp]) & 255
+        elif kind == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, prev))
+        elif kind == 3:
+            for x in range(stride):
+                line[x] = (line[x] + ((line[x - bpp] if x >= bpp else 0) + prev[x]) // 2) & 255
+        elif kind == 4:
+            for x in range(stride):
+                a, b = (line[x - bpp] if x >= bpp else 0), prev[x]
+                c = prev[x - bpp] if x >= bpp else 0
+                guess = a + b - c
+                pa, pb, pc = abs(guess - a), abs(guess - b), abs(guess - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        elif kind != 0:
+            raise SnapshotError(f"bad PNG row filter {kind}")
+        out[y * stride:(y + 1) * stride] = line
+        prev = line
+    return out
+
+
+def read_png(path: Path) -> Image:
+    """A stdlib PNG reader for what Figma exports and browsers screenshot: 8-bit gray, RGB or RGBA, not
+    interlaced. Anything else fails with a message instead of a wrong image."""
+    data = path.read_bytes()
+    if data[:8] != PNG_SIGNATURE:
+        raise SnapshotError(f"{path}: not a PNG")
+    pos, idat, header = 8, [], None
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat.append(body)
+        elif kind == b"IEND":
+            break
+        pos += 12 + length
+    if header is None:
+        raise SnapshotError(f"{path}: no PNG header")
+    width, height, depth, color, _, _, interlace = header
+    if depth != 8 or color not in PNG_CHANNELS or interlace:
+        raise SnapshotError(f"{path}: only 8-bit, non-interlaced gray, RGB or RGBA PNGs are supported "
+                            f"(bit depth {depth}, color type {color}, interlace {interlace}); re-save it as 8-bit RGBA")
+    bpp = PNG_CHANNELS[color]
+    pixels = png_unfilter(zlib.decompress(b"".join(idat)), height, width * bpp, bpp)
+    if bpp == 3:
+        return Image(width, height, pixels)
+    rgb = bytearray(width * height * 3)
+    for i in range(width * height):
+        px = pixels[i * bpp:(i + 1) * bpp]
+        r, g, b = (px[0],) * 3 if bpp <= 2 else (px[0], px[1], px[2])
+        alpha = px[-1] if bpp in (2, 4) else 255
+        if alpha < 255:
+            r, g, b = (round((v * alpha + 255 * (255 - alpha)) / 255) for v in (r, g, b))
+        rgb[i * 3:i * 3 + 3] = bytes((r, g, b))
+    return Image(width, height, rgb)
+
+
+def write_png(path: Path, img: Image) -> None:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    stride = img.width * 3
+    raw = b"".join(b"\x00" + bytes(img.rgb[y * stride:(y + 1) * stride]) for y in range(img.height))
+    path.write_bytes(PNG_SIGNATURE + chunk(b"IHDR", struct.pack(">IIBBBBB", img.width, img.height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def color_delta(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    """Perceived color distance in YIQ space, 0 (same) to 1 (black vs white); the measure pixelmatch uses."""
+    dr, dg, db = a[0] - b[0], a[1] - b[1], a[2] - b[2]
+    y = dr * 0.29889531 + dg * 0.58662247 + db * 0.11448223
+    i = dr * 0.59597799 - dg * 0.27417610 - db * 0.32180189
+    q = dr * 0.21147017 - dg * 0.52261711 + db * 0.31114694
+    return (0.5053 * y * y + 0.299 * i * i + 0.1957 * q * q) / YIQ_MAX_DELTA
+
+
+def parse_box(text: str, parts: int = 4) -> tuple[int, ...]:
+    try:
+        values = tuple(int(v) for v in text.split(","))
+    except ValueError:
+        values = ()
+    if len(values) != parts or any(v < 0 for v in values[2:]):
+        raise SnapshotError(f"expected {parts} comma-separated integers, got {text!r}")
+    return values
+
+
+def crop(img: Image, box: tuple[int, ...]) -> Image:
+    x0, y0, w, h = box
+    w, h = min(w, img.width - x0), min(h, img.height - y0)
+    if w <= 0 or h <= 0:
+        raise SnapshotError(f"--crop {box} is outside the {img.width}x{img.height} screenshot")
+    rgb = bytearray()
+    for y in range(y0, y0 + h):
+        rgb += img.rgb[(y * img.width + x0) * 3:(y * img.width + x0 + w) * 3]
+    return Image(w, h, rgb)
+
+
+@dataclass(slots=True)
+class Comparison:
+    width: int
+    height: int
+    mask: bytearray  # per pixel: 0 same, 1 different, 2 anti-aliasing or sub-pixel shift, 3 ignored
+    regions: list[tuple[int, int, int, int, float]]
+    compared: int
+    different: int
+    aa: int
+
+
+def compare_images(design: Image, shot: Image, offset: tuple[int, int] = (0, 0), threshold: float = COMPARE_THRESHOLD,
+                   ignore: list[tuple[int, ...]] | None = None, aa: bool = True) -> Comparison:
+    """Compare in the design's coordinates; the screenshot's pixel (x - dx, y - dy) sits at (x, y). The area is
+    the union of both images, so a size difference counts as mismatch instead of being scaled away. With `aa`, a
+    differing pixel counts as anti-aliasing or a one-pixel shift, not a difference, when each image's color is
+    found among the other image's 8 neighbours of that pixel: true for a moved edge, false for a new shape."""
+    dx, dy = offset
+    width, height = max(design.width, shot.width + dx), max(design.height, shot.height + dy)
+    limit = threshold * threshold
+    mask = bytearray(width * height)
+    for x0, y0, w, h in ignore or []:
+        for y in range(max(y0, 0), min(y0 + h, height)):
+            mask[y * width + max(x0, 0):y * width + min(x0 + w, width)] = b"\x03" * max(0, min(x0 + w, width) - max(x0, 0))
+
+    def near_match(img: Image, x: int, y: int, color: tuple[int, int, int]) -> bool:
+        return any((c := img.at(x + i, y + j)) is not None and color_delta(c, color) <= limit
+                   for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j)
+
+    for y in range(height):
+        sy = y - dy
+        if 0 <= sy < shot.height and y < design.height and dx == 0 and design.width == shot.width:
+            row = design.rgb[y * design.width * 3:(y + 1) * design.width * 3]
+            if row == shot.rgb[sy * shot.width * 3:(sy + 1) * shot.width * 3]:
+                continue
+        for x in range(width):
+            i = y * width + x
+            if mask[i] == 3:
+                continue
+            a, b = design.at(x, y), shot.at(x - dx, sy)
+            if a is None or b is None:
+                mask[i] = 1
+            elif a != b and color_delta(a, b) > limit:
+                mask[i] = 2 if aa and near_match(shot, x - dx, sy, a) and near_match(design, x, y, b) else 1
+    ignored = mask.count(3)
+    return Comparison(width, height, mask, diff_regions(mask, width, height), width * height - ignored,
+                      mask.count(1), mask.count(2))
+
+
+def diff_regions(mask: bytearray, width: int, height: int) -> list[tuple[int, int, int, int, float]]:
+    """Differing pixels grouped into boxes: a grid of cells, joined when they touch (diagonals too). Each box
+    comes with the share of its pixels that differ. Largest first."""
+    cols, rows = math.ceil(width / COMPARE_CELL_PX), math.ceil(height / COMPARE_CELL_PX)
+    hot = set()
+    for i, v in enumerate(mask):
+        if v == 1:
+            hot.add(((i % width) // COMPARE_CELL_PX, (i // width) // COMPARE_CELL_PX))
+    regions, seen = [], set()
+    for start in sorted(hot, key=lambda c: (c[1], c[0])):
+        if start in seen:
+            continue
+        stack, cells = [start], []
+        seen.add(start)
+        while stack:
+            cx, cy = stack.pop()
+            cells.append((cx, cy))
+            for nx in (cx - 1, cx, cx + 1):
+                for ny in (cy - 1, cy, cy + 1):
+                    if (nx, ny) in hot and (nx, ny) not in seen and 0 <= nx < cols and 0 <= ny < rows:
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+        x0 = min(c[0] for c in cells) * COMPARE_CELL_PX
+        y0 = min(c[1] for c in cells) * COMPARE_CELL_PX
+        x1 = min((max(c[0] for c in cells) + 1) * COMPARE_CELL_PX, width)
+        y1 = min((max(c[1] for c in cells) + 1) * COMPARE_CELL_PX, height)
+        diff = sum(mask[y * width + x0:y * width + x1].count(1) for y in range(y0, y1))
+        regions.append((x0, y0, x1 - x0, y1 - y0, diff / ((x1 - x0) * (y1 - y0))))
+    return sorted(regions, key=lambda r: r[2] * r[3], reverse=True)
+
+
+def side_by_side(design: Image, shot: Image) -> Image:
+    width, height = design.width + COMPARE_GAP_PX + shot.width, max(design.height, shot.height)
+    rgb = bytearray(b"\xff" * (width * height * 3))
+    for y in range(height):
+        row = y * width * 3
+        rgb[row + design.width * 3:row + (design.width + COMPARE_GAP_PX) * 3] = b"\xa0" * (COMPARE_GAP_PX * 3)
+        if y < design.height:
+            rgb[row:row + design.width * 3] = design.rgb[y * design.width * 3:(y + 1) * design.width * 3]
+        if y < shot.height:
+            start = row + (design.width + COMPARE_GAP_PX) * 3
+            rgb[start:start + shot.width * 3] = shot.rgb[y * shot.width * 3:(y + 1) * shot.width * 3]
+    return Image(width, height, rgb)
+
+
+def overlay(design: Image, shot: Image, cmp: Comparison, offset: tuple[int, int]) -> Image:
+    rgb = bytearray(cmp.width * cmp.height * 3)
+    for y in range(cmp.height):
+        for x in range(cmp.width):
+            a = design.at(x, y) or (255, 255, 255)
+            b = shot.at(x - offset[0], y - offset[1]) or (255, 255, 255)
+            i = (y * cmp.width + x) * 3
+            rgb[i:i + 3] = bytes(((a[0] + b[0]) // 2, (a[1] + b[1]) // 2, (a[2] + b[2]) // 2))
+    return Image(cmp.width, cmp.height, rgb)
+
+
+def diff_image(design: Image, cmp: Comparison) -> Image:
+    """The design faded to light gray, differing pixels red, anti-aliasing yellow, ignored areas blue, and each
+    differing region boxed in magenta."""
+    rgb = bytearray(cmp.width * cmp.height * 3)
+    marks = {1: bytes(DIFF_RED), 2: bytes(AA_YELLOW), 3: bytes(IGNORED_BLUE)}
+    for i, v in enumerate(cmp.mask):
+        if v:
+            rgb[i * 3:i * 3 + 3] = marks[v]
+            continue
+        c = design.at(i % cmp.width, i // cmp.width) or (255, 255, 255)
+        light = 255 - (255 - (c[0] * 299 + c[1] * 587 + c[2] * 114) // 1000) * 3 // 10
+        rgb[i * 3:i * 3 + 3] = bytes((light, light, light))
+    for x0, y0, w, h, _ in cmp.regions[:COMPARE_REGIONS_MAX]:
+        for x in range(x0, x0 + w):
+            for y in (y0, min(y0 + 1, cmp.height - 1), y0 + h - 1, max(y0 + h - 2, 0)):
+                rgb[(y * cmp.width + x) * 3:(y * cmp.width + x) * 3 + 3] = bytes(BOX_MAGENTA)
+        for y in range(y0, y0 + h):
+            for x in (x0, min(x0 + 1, cmp.width - 1), x0 + w - 1, max(x0 + w - 2, 0)):
+                rgb[(y * cmp.width + x) * 3:(y * cmp.width + x) * 3 + 3] = bytes(BOX_MAGENTA)
+    return Image(cmp.width, cmp.height, rgb)
+
+
+def resolve_design(root: Path, design: str) -> Path:
+    """A PNG path, or `<target>:<screen node id>` looked up in that target's state.json."""
+    if design.lower().endswith(".png"):
+        path = Path(design)
+        if not path.is_file():
+            raise SnapshotError(f"no design PNG at {path}")
+        return path
+    target, _, node = design.partition(":")
+    if not TARGET_NAME.fullmatch(target) or not NODE_ID.fullmatch(node):
+        raise SnapshotError(f"expected a PNG path or <target>:<node id>, got {design!r}")
+    screens = load_json(root / target / "state.json", {}).get("screens", {})
+    if node.replace("-", ":") not in screens:
+        raise SnapshotError(f"{target} has no screen {node} in state.json; pull it first")
+    return inside(root / target, screens[node.replace("-", ":")]["file"])
+
+
+def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Image, cmp: Comparison,
+                   threshold: float, outputs: list[Path], notes: list[str]) -> str:
+    share = cmp.different / cmp.compared if cmp.compared else 0
+    lines = ["# Design comparison", "",
+             f"- Design: `{design_path}` ({design.width}x{design.height})",
+             f"- Screenshot: `{shot_path}` ({shot.width}x{shot.height})", *[f"- {n}" for n in notes],
+             f"- Threshold {threshold:g} (YIQ color distance, 0 to 1). {cmp.aa} pixels matched only as "
+             "anti-aliasing or a 1px shift (yellow in the diff; `--strict` counts them as differences)",
+             f"- **Mismatch: {share:.2%}** of {cmp.compared} compared pixels ({cmp.different} differ), "
+             f"in {len(cmp.regions)} regions", "",
+             "Mismatch % is not the verdict. Open the diff image and name what differs in each box "
+             "(spacing, color, font, missing or extra element, copy) before saying the screen matches.", ""]
+    if design.width != shot.width or design.height != shot.height:
+        lines += ["**Sizes differ.** Nothing was scaled: the area outside the smaller image counts as mismatch. "
+                  "Capture at the Figma frame size x2, or align with `--crop` and `--offset`.", ""]
+    if cmp.regions:
+        lines += ["| # | x, y (px) | w x h (px) | CSS px at 2x | Differ |", "|---|---|---|---|---|"]
+        for n, (x, y, w, h, part) in enumerate(cmp.regions[:COMPARE_REGIONS_MAX], 1):
+            lines.append(f"| {n} | {x}, {y} | {w} x {h} | {x / RENDER_SCALE:g}, {y / RENDER_SCALE:g}, "
+                         f"{w / RENDER_SCALE:g} x {h / RENDER_SCALE:g} | {part:.0%} |")
+        if len(cmp.regions) > COMPARE_REGIONS_MAX:
+            lines.append(f"\n{len(cmp.regions) - COMPARE_REGIONS_MAX} smaller regions not listed.")
+        lines.append("")
+    lines += ["Files: " + ", ".join(f"`{o.name}`" for o in outputs), ""]
+    return "\n".join(lines)
+
+
+def cmd_compare(root: Path, shot_arg: str, design_arg: str, out: str | None, threshold: float,
+                ignore: list[str], crop_arg: str | None, offset_arg: str | None, aa: bool) -> int:
+    """Offline. Exit 0 when nothing differs, 10 when some region does."""
+    shot_path, design_path = Path(shot_arg), resolve_design(root, design_arg)
+    design, shot = read_png(design_path), read_png(shot_path)
+    notes = []
+    if crop_arg:
+        shot = crop(shot, parse_box(crop_arg))
+        notes.append(f"Screenshot cropped to {crop_arg} (x, y, w, h)")
+    offset = parse_box(offset_arg, 2) if offset_arg else (0, 0)
+    if offset_arg:
+        notes.append(f"Screenshot shifted by {offset_arg} (dx, dy)")
+    boxes = [parse_box(b) for b in ignore]
+    notes += [f"Ignored {b} (x, y, w, h, design px)" for b in ignore]
+    cmp = compare_images(design, shot, offset, threshold, boxes, aa)
+    out_dir = Path(out) if out else shot_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = shot_path.stem
+    outputs = [out_dir / f"{stem}.compare-{kind}.png" for kind in ("side", "overlay", "diff")]
+    write_png(outputs[0], side_by_side(design, shot))
+    write_png(outputs[1], overlay(design, shot, cmp, offset))
+    write_png(outputs[2], diff_image(design, cmp))
+    report = out_dir / f"{stem}.compare.md"
+    report.write_text(compare_report(design_path, shot_path, design, shot, cmp, threshold, outputs, notes))
+    share = cmp.different / cmp.compared if cmp.compared else 0
+    sizes = "" if (design.width, design.height) == (shot.width, shot.height) else \
+        f"; WARNING sizes differ: design {design.width}x{design.height}, screenshot {shot.width}x{shot.height}"
+    print(f"mismatch {share:.2%} ({cmp.different} px) in {len(cmp.regions)} regions{sizes}. "
+          f"Open {outputs[2]} and list each boxed difference; report: {report}")
+    return EXIT_CHANGED if cmp.regions else 0
+
+
 def snapshot_dir(arg: str | None) -> Path:
     if arg:
         return Path(arg).resolve()
@@ -1610,6 +1948,17 @@ def main() -> None:
     dr = sub.add_parser("drift")
     dr.add_argument("target", nargs="?")
     dr.add_argument("--ref", help="read the CSS at this git commit or branch instead of the working tree")
+    cp = sub.add_parser("compare", help="diff an implementation screenshot against a snapshot PNG (offline)")
+    cp.add_argument("screenshot", help="PNG of the implementation, captured at 2x like the snapshot")
+    cp.add_argument("design", help="snapshot PNG path, or <target>:<screen node id>")
+    cp.add_argument("--out", help="output folder (default: next to the screenshot)")
+    cp.add_argument("--threshold", type=float, default=COMPARE_THRESHOLD,
+                    help=f"color distance 0-1 below which pixels match (default {COMPARE_THRESHOLD})")
+    cp.add_argument("--ignore", action="append", default=[], metavar="X,Y,W,H",
+                    help="design-pixel box to skip, e.g. a date; repeatable")
+    cp.add_argument("--crop", metavar="X,Y,W,H", help="crop the screenshot first")
+    cp.add_argument("--offset", metavar="DX,DY", help="shift the screenshot by DX,DY design pixels")
+    cp.add_argument("--strict", action="store_true", help="count anti-aliasing and 1px shifts as differences")
     co = sub.add_parser("comments", help="fetch the file's comments (Tier 2) into the READMEs and COMMENTS.md")
     co.add_argument("target", nargs="?")
     p = sub.add_parser("pull")
@@ -1637,6 +1986,9 @@ def main() -> None:
             budget = load_json(root / "targets.json", {}).get("mcp_monthly_budget", DEFAULT_MCP_BUDGET)
             ledger = McpLedger(path=root / "mcp-ledger.json", budget=budget, allow_over=args.over_budget)
             sys.exit(cmd_mcp(ledger, args.tool, args.file_key, args.node, args.refused, args.retry_after))
+        if args.cmd == "compare":
+            sys.exit(cmd_compare(root, args.screenshot, args.design, args.out, args.threshold, args.ignore,
+                                 args.crop, args.offset, not args.strict))
         cfg = load_config(root)
         if args.cmd == "drift":
             sys.exit(cmd_drift(root, select_targets(cfg, args.target), args.ref))
