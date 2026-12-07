@@ -2,7 +2,7 @@
 
 ## Token
 
-The script needs a Figma personal access token (Figma → Help and account → Account settings → Security → Personal access tokens). Read-only scopes are enough: `file_content:read`, `file_metadata:read`, `file_versions:read`.
+The script needs a Figma personal access token (Figma → Help and account → Account settings → Security → Personal access tokens). Read-only scopes are enough: `file_content:read`, `file_metadata:read`, `file_versions:read`, and `file_comments:read` for `comments`. A token without that scope gets a 403 on `comments`; `pull` then keeps the last fetched comments and goes on.
 
 Store the token in 1Password without it touching the clipboard history, shell history or `argv`:
 
@@ -91,6 +91,8 @@ A forced pull of an unchanged file version never calls `/images`; it only render
 | `state.json` | Last pulled version, plus a hash per screen and per watched frame. For a check-only target, the last version `check` reported |
 | `nodes.json` | Raw `/nodes` response from the last pull (styles, geometry), without the watch-only nodes |
 | `nodes.prev.json` | The response before that, kept to explain a hash change with an unchanged file version |
+| `comments.json` | The last `/comments` response, trimmed: id, reply parent, pin number, dates, Figma handle, markdown message, anchor node id, reaction count. No emails |
+| `COMMENTS.md` | Comment index: which group READMEs have comments, plus the threads anchored nowhere in the snapshot (on the canvas, or on a page the target doesn't cover) |
 
 Each screen's Styles section lists every text style (family, weight, size/line height, color) with the copy that uses it, plus fills, strokes, icon colors, radii and non-zero auto-layout padding and gap, with the layer names. Mixed styles inside one text layer show only the base style; look in `nodes.json` for those.
 
@@ -106,6 +108,8 @@ Each screen also gets Component notes: the designer's description of each compon
 
 `pull` writes a README in every folder it creates, each listing its subfolders. The target folder's own README is created once and then left to you; `pull` only prints a note when it doesn't name a subfolder.
 
+`comments [target]` fetches `GET /v1/files/:key/comments?as_md=true` and rewrites each group README's Comments section from the saved `nodes.json` (no Tier 1 call): open threads first, in full with their replies, newest first; resolved threads after, each as a header line with the resolved date plus the message's first line. A comment is placed by its `client_meta.node_id`: the screen that contains that layer (a layer inside an instance, `I12:34;56:78`, counts as the instance `12:34`). `pull` refreshes the comments too, even when the file version is unchanged and no Tier 1 call is made (but not on a `--nodes-json` replay or a `--dry-run`). It does so after `state.json` is written, so a failed comments call never costs a repeat Tier 1 call; a 429 on it stops the run like any other. The API has no node filter and no pagination: one call returns the whole file's comments.
+
 Regenerating the READMEs after a skill update costs no Tier 1 call: `pull --force --nodes-json <dir>/<target>/nodes.json --no-render`. Run it only when `check` says unchanged: otherwise `state.json` records the new file version against the old `nodes.json`, and the next `pull` misses the changes.
 
 ## Rate limits
@@ -120,6 +124,7 @@ Source: [Figma REST API rate limits](https://developers.figma.com/docs/rest-api/
 - The MCP is a poor substitute for `/images`. One `/images` call renders every changed screen, while `get_screenshot` spends one MCP call per node. Keep the MCP for one or two screens, or for what REST can't do, such as variable names through `get_variable_defs`.
 - A 429 can carry a `Retry-After` of days: one [forum report](https://forum.figma.com/report-a-problem-6/rest-api-rate-limits-pro-plan-with-full-seat-still-getting-x-figma-rate-limit-type-low-and-multi-day-retry-after-51333) describes multi-day waits. Running out means no design access until it expires.
 - Why `pull` should never be scheduled: designers edit some page of the file most working days, so the file version changes almost daily. A daily `pull` would spend 1 or 2 Tier 1 calls a day, more than the monthly quota.
+- `comments` uses `/comments` (Tier 2, "up to 5/min" on View and Collab seats, per the [comments endpoints](https://developers.figma.com/docs/rest-api/comments-endpoints) docs read 7 Dec 2026). It is not in the Tier 1 ledger. A short `Retry-After` is waited out like other Tier 2 calls; a longer one stops with the 429 details.
 - `check` uses `/meta` (Tier 3) and, only when something changed, `/versions` (Tier 2). Neither touches the Tier 1 quota. On View and Collab seats Tier 2 allows 5 calls a minute, so a check of many targets gets 429s with a `Retry-After` of a few seconds. The script waits out a `Retry-After` of up to 60 s on Tier 2 and 3 calls, then retries. A Tier 1 429 is never retried.
 - `GET /v2/folders/:folder_id/files` (Tier 2, needs the `folders:read` scope) lists a folder's files with `key`, `name` and `last_modified`. The folder id is the number in a `figma.com/files/folder/<id>` URL. The older `/v1/projects/:id/files` needs `projects:read` instead.
 - `pull` spends nothing in Tier 1 when the version is unchanged. Otherwise it makes one `/nodes` call for all of a target's nodes and watch nodes, plus one `/images` call when a screen changed.
