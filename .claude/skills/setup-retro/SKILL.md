@@ -8,7 +8,8 @@ description: 'Trigger: retro, retrospective, look at the last N sessions, what s
 ## Activation Contract
 
 Use when the user wants to improve how agents work in the current repo: tooling, hooks,
-permissions and auto mode, skills, docs, CI, worktree/Orca workflow, dev environment. Not for
+permissions and auto mode, skills, docs, CI, worktree/Orca workflow, dev environment, and
+navigation (where agents take too long to find information or rely on out-of-date docs). Not for
 product bugs, a PR code review (`code-review`) or a test-suite audit (`test-health`).
 
 ## Hard Rules

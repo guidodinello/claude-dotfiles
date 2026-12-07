@@ -21,8 +21,15 @@ permission and auto-mode denials; things the agent had to rediscover or that doc
 wrong; repeated manual steps that could be scripted; user corrections or frustration; time sinks
 (polling, waiting, stuck sessions).
 
+Also look for NAVIGATION friction: where the agent spent many calls finding a file, a fact or the
+right command (search chains, re-reading, guessed paths, asking the user for something written
+down somewhere), and where it acted on a doc, skill, memory or comment that turned out to be out
+of date. For each, name the file the agent had open or was already reading when the search
+began: a pointer from there is the usual fix. Prefer that over a new line in CLAUDE.md, which
+loads into every session. A stale doc gets fixed or deleted.
+
 Report (max ~600 words): findings ranked by cost (time, tokens, user interruptions). For each:
-a short title; timestamp(s) with a brief quote of the error or line; how often it recurred; the
+a short title; the lens (setup or navigation); timestamp(s) with a brief quote of the error or line; how often it recurred; the
 workaround used; a concrete fix (which file/skill/hook/script). Use timestamps and quotes as
 evidence, not line numbers in the condensed file. Report only what the transcript shows, and say
 which causes are your inference. Skip product bugs unless the setup made them harder to handle.

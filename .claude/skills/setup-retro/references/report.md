@@ -20,8 +20,9 @@ Anything the block leaves out falls back to: the default branch, the drafting br
 1. **Scope and method**: the session table (id, role, span, size, readers), reader count and
    model, and any coverage gaps (a reader that only skimmed, sessions passed by hand).
 2. **One section per group** (the first runs used: auto mode, hooks and harness; process, docs
-   and skills; CI, deploy and infra; worker dev loop and worktrees). Each is a table:
-   `ID | Finding | Evidence | Cost | Verdict`, with Verdict `_pending_` until Step 4.
+   and skills; CI, deploy and infra; worker dev loop and worktrees). Navigation findings (slow
+   searches, stale docs) get their own section, so their fixes are pointers and doc edits.
+   Each section is a table: `ID | Finding | Evidence | Cost | Verdict`, with Verdict `_pending_` until Step 4.
 3. **Validation**: counts kept / partial / dropped, the findings that came out narrower than
    reported, and a grouping table: group → findings → where the fix lives (file, skill, settings
    key, repo).
