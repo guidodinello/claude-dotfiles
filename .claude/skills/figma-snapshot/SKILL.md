@@ -31,6 +31,14 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 
 `drift [target]` is offline (no Figma call). It compares the snapshot's named variables with the code's CSS tokens and writes `<target>/DRIFT.md`: values that differ, Figma names missing in code, bound but unnamed variables, and raw colors with the code tokens that share their value. `pull` runs it automatically when the target has `code_tokens`. Everything project-specific lives in `targets.json` (see references); the script stays generic.
 
+## Design Comparison
+
+`compare <screenshot.png> <design>` is offline (no Figma call, no dependency). `<design>` is a snapshot PNG path or `<target>:<screen node id>`. Capture the screenshot at the Figma frame size ×2, like the snapshot PNGs. It writes a side-by-side image, a 50% overlay, a diff image (differences red, anti-aliasing yellow, ignored areas blue, the 20 largest differing regions boxed in magenta) and a report, next to the screenshot or in `--out`. Exit 10: some region differs; exit 0: none does beyond anti-aliasing and 1px shifts (use `--strict` to count them).
+
+- Before saying a screen matches the design, open the diff image and list each boxed difference with its cause (spacing, size, color, font, missing or extra element, copy). Boxes and the report table stop at 20 regions; red pixels outside any box are differences too. The mismatch % is not the verdict: 1% can be a wrong button color, and 10% can be a date that is meant to differ.
+- Never scale either image to make the sizes agree. When the report warns that sizes differ, fix the capture size, or align with `--crop X,Y,W,H` (screenshot pixels) and `--offset=DX,DY`.
+- Skip content that is meant to differ (dates, names, avatars) with `--ignore X,Y,W,H` in design pixels, and say in the report what was ignored and why.
+
 ## Decision Gates
 
 | Situation | Action |
@@ -43,6 +51,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
 | "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
 | Need the designers' comments, or to know if a thread changed | `comments [target]`: one Tier 2 call per target, no Tier 1. `pull` refreshes them too, even when the version is unchanged. Open threads go in the group README of the screen they sit on; unanchored ones and ones on pages the target doesn't snapshot go in `COMMENTS.md` |
+| Need to show that a built screen matches the design | Capture it at the frame size ×2, then `compare <shot.png> <target>:<node>`. Open the diff image and list every boxed difference before claiming a match |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
 | Want to know where a file changed, without snapshotting it | `add <url> --watch` on a specific page, section or frame. It rides the next pull's call. Never watch every page of a big file |
 | `pull` refuses: "pulled N min ago" | Add every node you need first, then pull once. Use `--again` only when the user agrees the extra call is worth it |
