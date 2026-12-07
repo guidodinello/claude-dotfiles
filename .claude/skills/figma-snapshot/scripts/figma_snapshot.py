@@ -372,7 +372,7 @@ class Tokens:
 
 
 def screen_styles(screen: Node, tokens: Tokens | None = None) -> list[str]:
-    """Raw values a build needs and a PNG hides: fonts, hex colors, strokes, radii and auto-layout spacing,
+    """Raw values a build needs and a PNG hides: fonts, hex colors, strokes, radii, shadows, blurs and opacity,
     each marked as a Figma token or a raw value. Each style is listed once, in the order it first appears,
     with the layers or copy that use it."""
     tokens = tokens or Tokens()
@@ -388,6 +388,8 @@ def screen_styles(screen: Node, tokens: Tokens | None = None) -> list[str]:
         if n.get("visible", True) is False:
             return
         name = clean(n.get("name", ""))
+        for line in effect_lines(n, tokens):
+            add(other, line, name)
         if n["type"] == "TEXT":
             st = n.get("style") or {}
             if st.get("fontFamily"):
@@ -400,6 +402,7 @@ def screen_styles(screen: Node, tokens: Tokens | None = None) -> list[str]:
                     key += " italic"
                 if st.get("textCase") in TEXT_CASES:
                     key += f" {st['textCase'].lower()}"
+                key += text_details(st)
                 key += f"` (size {tokens.mark(n, 'fontSize')})"
                 key += f" `{first_hex(n.get('fills')) or 'no fill'}` ({tokens.mark(n, 'fills')})"
                 add(text, key, '"' + clean(n.get("characters", "")) + '"')
@@ -415,14 +418,6 @@ def screen_styles(screen: Node, tokens: Tokens | None = None) -> list[str]:
             if r := n.get("cornerRadius"):
                 add(other, f"Radius {r:g} ({tokens.mark(n, 'cornerRadius', 'rectangleCornerRadii', 'topLeftRadius')})",
                     name)
-            if n.get("layoutMode") in ("HORIZONTAL", "VERTICAL"):
-                pad = [n.get(f"padding{side}", 0) or 0 for side in ("Top", "Right", "Bottom", "Left")]
-                if not any(pad) and not n.get("itemSpacing"):
-                    return walk_children(n)
-                desc = f"Auto-layout {n['layoutMode'].lower()}, padding {'/'.join(f'{v:g}' for v in pad)}"
-                desc += f", gap {n.get('itemSpacing', 0) or 0:g}"
-                desc += f" ({tokens.mark(n, 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'itemSpacing')})"
-                add(other, desc, name)
         walk_children(n)
 
     def walk_children(n: Node) -> None:
@@ -431,6 +426,202 @@ def screen_styles(screen: Node, tokens: Tokens | None = None) -> list[str]:
     walk(screen)
     return ([f"- Text {k}: {', '.join(v)}" for k, v in text.items()]
             + [f"- {k}: {', '.join(v)}" for k, v in other.items()])
+
+TEXT_ALIGN = {"CENTER": "center", "RIGHT": "right", "JUSTIFIED": "justify"}
+TEXT_DECORATION = {"UNDERLINE": "underline", "STRIKETHROUGH": "strikethrough"}
+EFFECT_KIND = {"DROP_SHADOW": "Drop shadow", "INNER_SHADOW": "Inner shadow", "LAYER_BLUR": "Layer blur",
+               "BACKGROUND_BLUR": "Background blur"}
+QUIET_BLEND = {"PASS_THROUGH", "NORMAL"}
+
+
+def text_details(st: dict) -> str:
+    """Text settings that change layout or look and only show in a PNG by accident. Defaults are left out."""
+    out = ""
+    if deco := TEXT_DECORATION.get(st.get("textDecoration", "")):
+        out += f" {deco}"
+    if align := TEXT_ALIGN.get(st.get("textAlignHorizontal", "")):
+        out += f" align-{align}"
+    if st.get("textTruncation") == "ENDING":
+        out += f" truncate {st['maxLines']} lines" if st.get("maxLines") else " truncate"
+    elif st.get("textAutoResize") == "HEIGHT":
+        out += " fixed-width"
+    if ps := st.get("paragraphSpacing"):
+        out += f" paragraph-gap {ps:g}"
+    return out
+
+
+def effect_lines(n: Node, tokens: Tokens) -> list[str]:
+    """Shadows and blurs (each marked as an effect style, a bound variable or raw), plus a layer opacity
+    below 1 and a blend mode other than normal."""
+    lines = []
+    style = (n.get("styles") or {}).get("effect")
+    for e in n.get("effects") or []:
+        if e.get("visible", True) is False or e.get("type") not in EFFECT_KIND:
+            continue
+        mark = (f"style `{clean(style)}`" if style
+                else "token" if e.get("boundVariables") else "raw")
+        if e["type"].endswith("SHADOW"):
+            off = e.get("offset") or {}
+            color = paint_hex({"type": "SOLID", "color": e["color"]}) if isinstance(e.get("color"), dict) else "?"
+            lines.append(f"{EFFECT_KIND[e['type']]} x {off.get('x', 0):g} y {off.get('y', 0):g} "
+                         f"blur {e.get('radius', 0):g} spread {e.get('spread', 0) or 0:g} `{color}` ({mark})")
+        else:
+            lines.append(f"{EFFECT_KIND[e['type']]} {e.get('radius', 0):g} ({mark})")
+    if (op := n.get("opacity")) is not None and op < 0.995:
+        lines.append(f"Opacity {op:.0%} ({tokens.mark(n, 'opacity')})")
+    if n.get("blendMode") and n["blendMode"] not in QUIET_BLEND:
+        lines.append(f"Blend {clean(n['blendMode'], 30).lower().replace('_', '-')}")
+    return lines
+
+
+LAYOUT_DEPTH_MAX = 6
+LAYOUT_LINES_MAX = 80
+INSTANCES_MAX = 30
+LAYOUT_MODE = {"HORIZONTAL": "row", "VERTICAL": "column", "GRID": "grid"}
+AXIS_ALIGN = {"CENTER": "center", "MAX": "end", "SPACE_BETWEEN": "space-between", "BASELINE": "baseline"}
+CONTAINER_TYPES = {"FRAME", "INSTANCE", "COMPONENT", "COMPONENT_SET", "GROUP", "SECTION"}
+
+
+@dataclass(slots=True)
+class Library:
+    """What a README needs from the /nodes response besides the tree: variable names, component docs, and each
+    component's name and set, to name an instance by what a developer would look up."""
+    tokens: Tokens = field(default_factory=Tokens)
+    docs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    components: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+
+
+def bound(n: Node, prop: str, value: float, tokens: Tokens) -> str:
+    var_id = tokens.first(n, prop)
+    return f"{value:g}" + (f"({tokens.ref(var_id)})" if var_id else "")
+
+
+def sizing(n: Node, axis: str) -> str:
+    mode = n.get(f"layoutSizing{axis}")
+    if mode in ("FILL", "HUG"):
+        return mode.lower()
+    return f"{box(n)['width' if axis == 'Horizontal' else 'height']:.0f}"
+
+
+def padding(n: Node, tokens: Tokens) -> str | None:
+    sides = [n.get(f"padding{s}", 0) or 0 for s in ("Top", "Right", "Bottom", "Left")]
+    if not any(sides):
+        return None
+    marked = [bound(n, f"padding{s}", v, tokens) for s, v in zip(("Top", "Right", "Bottom", "Left"), sides)]
+    if len(set(marked)) == 1:
+        return f"pad {marked[0]}"
+    if marked[0] == marked[2] and marked[1] == marked[3]:
+        return f"pad {marked[0]} {marked[1]}"
+    return "pad " + " ".join(marked)
+
+
+def instance_label(n: Node, lib: Library) -> str:
+    """`Set: Size=sm, State=default, Label="Save"` from the instance's component and its property values."""
+    name, set_name = lib.components.get(n.get("componentId", ""), (n.get("name", ""), None))
+    props = []
+    for key, prop in (n.get("componentProperties") or {}).items():
+        if not isinstance(prop, dict):
+            continue
+        label, value = clean(key.split("#")[0], 30), prop.get("value")
+        if prop.get("type") == "TEXT":
+            props.append(f'{label}="{clean(value, 40)}"')
+        elif prop.get("type") == "INSTANCE_SWAP":
+            props.append(f"{label}={clean(lib.components.get(str(value), (value, None))[0], 40)}")
+        else:
+            props.append(f"{label}={str(value).lower() if isinstance(value, bool) else clean(value, 30)}")
+    head = clean(set_name or name, 50)
+    return head + (f": {', '.join(props)}" if props else "")
+
+
+def layout_line(n: Node, lib: Library) -> str:
+    """One frame's layout in CSS-ish words. Defaults (start alignment, no wrap, no padding) are left out."""
+    bits = []
+    if mode := LAYOUT_MODE.get(n.get("layoutMode", "")):
+        bits.append(mode + (" wrap" if n.get("layoutWrap") == "WRAP" else ""))
+    if mode == "grid":
+        tracks = [f"{n[k]:g} {label}" for k, label in (("gridColumnCount", "cols"), ("gridRowCount", "rows"))
+                  if isinstance(n.get(k), (int, float))]
+        gaps = [f"{label} {bound(n, k, n[k], lib.tokens)}" for k, label in (("gridColumnGap", "col-gap"),
+                                                                             ("gridRowGap", "row-gap"))
+                if n.get(k)]
+        bits += tracks + gaps
+    if "layoutSizingHorizontal" in n:
+        bits.append(f"{sizing(n, 'Horizontal')} × {sizing(n, 'Vertical')}")
+    if mode:
+        if mode != "grid" and (gap := n.get("itemSpacing")):
+            bits.append(f"gap {bound(n, 'itemSpacing', gap, lib.tokens)}")
+        if n.get("layoutWrap") == "WRAP" and (row_gap := n.get("counterAxisSpacing")):
+            bits.append(f"row-gap {bound(n, 'counterAxisSpacing', row_gap, lib.tokens)}")
+        if pad := padding(n, lib.tokens):
+            bits.append(pad)
+        if justify := AXIS_ALIGN.get(n.get("primaryAxisAlignItems", "")):
+            bits.append(f"justify {justify}")
+        if align := AXIS_ALIGN.get(n.get("counterAxisAlignItems", "")):
+            bits.append(f"align {align}")
+    for prop, label in (("minWidth", "min-w"), ("maxWidth", "max-w"), ("minHeight", "min-h"), ("maxHeight", "max-h")):
+        if (v := n.get(prop)) is not None:
+            bits.append(f"{label} {bound(n, prop, v, lib.tokens)}")
+    if n.get("layoutPositioning") == "ABSOLUTE":
+        bits.append("absolute")
+    if mode and n.get("clipsContent"):
+        bits.append("clip")
+    layer = clean(n.get("name", ""), 40)
+    if n["type"] == "INSTANCE":
+        label = instance_label(n, lib)
+        name = f"[{label}]" + ("" if label.split(":")[0] == layer else f" {layer}")
+    else:
+        name = layer + (" (group)" if n["type"] == "GROUP" else "")
+    return name + (f" ({', '.join(bits)})" if bits else "")
+
+
+def screen_layout(screen: Node, lib: Library) -> list[str]:
+    """The frame tree, one line per container, indented by depth. Text and vector leaves are left out, an
+    instance is a leaf (its props say what to render), and identical siblings collapse into `N × line`."""
+    def subtree(n: Node, depth: int) -> list[str]:
+        line = layout_line(n, lib)
+        kids = [c for c in n.get("children", []) if c.get("type") in CONTAINER_TYPES and c.get("visible", True)]
+        if n["type"] == "INSTANCE" or not kids:
+            return [line]
+        if depth >= LAYOUT_DEPTH_MAX:
+            return [line, f"  … {len(kids)} children not shown (depth cap), see nodes.json"]
+        rows: list[list[str]] = []
+        counts: list[int] = []
+        for c in kids:
+            block = subtree(c, depth + 1)
+            if rows and rows[-1] == block:
+                counts[-1] += 1
+            else:
+                rows.append(block)
+                counts.append(1)
+        out = [line]
+        for block, count in zip(rows, counts):
+            first = (f"{count} × " if count > 1 else "") + block[0]
+            out += ["  " + first] + ["  " + b for b in block[1:]]
+        return out
+    lines = subtree(screen, 0)
+    if len(lines) > LAYOUT_LINES_MAX:
+        lines = lines[:LAYOUT_LINES_MAX] + [f"… {len(lines) - LAYOUT_LINES_MAX} more lines, see nodes.json"]
+    return ["```text"] + lines + ["```"]
+
+
+def screen_instances(screen: Node, lib: Library) -> list[str]:
+    """Each distinct component + property combination used on the screen, with how often."""
+    seen: collections.Counter = collections.Counter()
+
+    def walk(n: Node) -> None:
+        if n.get("visible", True) is False:
+            return
+        if n["type"] == "INSTANCE":
+            seen[instance_label(n, lib)] += 1
+            return
+        for c in n.get("children", []):
+            walk(c)
+    for c in screen.get("children", []):
+        walk(c)
+    lines = [f"- `{label}`" + (f" × {count}" if count > 1 else "") for label, count in seen.most_common(INSTANCES_MAX)]
+    if len(seen) > INSTANCES_MAX:
+        lines.append(f"- … {len(seen) - INSTANCES_MAX} more")
+    return lines
 
 
 COMPONENT_NOTES_MAX = 12
@@ -519,8 +710,7 @@ def subfolder_lines(d: Path, subdirs: list[Path]) -> list[str]:
     return ["## Subfolders", ""] + [f"- **{c.name}/**: see its [README](./{c.name}/README.md)." for c in subdirs] + [""]
 
 
-def group_readme(g: Group, tokens: Tokens, subdirs: list[Path], docs: dict[str, tuple[str, str]],
-                 comments: list[str] | None = None) -> str:
+def group_readme(g: Group, lib: Library, subdirs: list[Path], comments: list[str] | None = None) -> str:
     lines = [f"# {one_line(g.node['name'])}", "", UNTRUSTED_BANNER, "",
              f"Figma node `{g.node['id']}`. Screens in reading order, each a {RENDER_SCALE}x PNG next to this file. "
              "Generated by figma_snapshot.py; do not edit by hand.", ""]
@@ -533,9 +723,16 @@ def group_readme(g: Group, tokens: Tokens, subdirs: list[Path], docs: dict[str, 
         if notes := g.notes[s["id"]]:
             lines += ["Designer notes:", ""] + [f"> {n}" for n in notes] + [""]
         lines += ["Copy (top to bottom):", ""] + [f"- {c}" for c in screen_copy(s)] + [""]
-        if notes := screen_components(s, docs):
+        if instances := screen_instances(s, lib):
+            lines += ["Component instances (component set, then the property values to pass; use the matching "
+                      "design-system component and props instead of restyling):", ""] + instances + [""]
+        if notes := screen_components(s, lib.docs):
             lines += ["Component notes (the designer's description of each component):", ""] + notes + [""]
-        if styles := screen_styles(s, tokens):
+        lines += ["Layout (one line per frame: direction, width × height as fill/hug/px, gap, padding, alignment; "
+                  "`16(Space/4)` is a value bound to a Figma variable, a bare number is raw, `[Set: props]` a component instance. "
+                  "`clip`: overflow hidden):", ""]
+        lines += screen_layout(s, lib) + [""]
+        if styles := screen_styles(s, lib.tokens):
             lines += ["Styles (Figma values. `token X`: bound to a Figma variable, use the matching code token. "
                       "`raw`: typed by hand, map it to the closest code token or ask the designer):", ""]
             lines += styles + [""]
@@ -548,7 +745,7 @@ def folder_readme(d: Path, subdirs: list[Path]) -> str:
                       "Generated by figma_snapshot.py; do not edit by hand.", ""] + subfolder_lines(d, subdirs))
 
 
-def write_readmes(troot: Path, groups: dict[Path, Group], tokens: Tokens, docs: dict[str, tuple[str, str]],
+def write_readmes(troot: Path, groups: dict[Path, Group], lib: Library,
                   comments: dict[Path, list[str]] | None = None) -> None:
     """Write every group README and fill the folders between the target and each group, so each folder
     names its subfolders. The target's own README is the user's: created once, never overwritten."""
@@ -558,7 +755,7 @@ def write_readmes(troot: Path, groups: dict[Path, Group], tokens: Tokens, docs: 
     children = {d: sorted(c for c in dirs if c.parent == d) for d in dirs | {troot}}
     for d in sorted(dirs):
         d.mkdir(parents=True, exist_ok=True)
-        text = (group_readme(groups[d], tokens, children[d], docs, (comments or {}).get(d)) if d in groups
+        text = (group_readme(groups[d], lib, children[d], (comments or {}).get(d)) if d in groups
                 else folder_readme(d, children[d]))
         (d / "README.md").write_text(text)
     top = troot / "README.md"
@@ -1261,14 +1458,18 @@ def target_groups(t: dict, troot: Path, raw: dict) -> dict[Path, Group]:
     return groups
 
 
-def readme_inputs(t: dict, troot: Path, raw: dict) -> tuple[Tokens, dict[str, tuple[str, str]]]:
+def readme_inputs(t: dict, troot: Path, raw: dict) -> Library:
     tokens = Tokens(names={k: v for k, v in load_json(troot / "variables.json", {}).items()
                            if isinstance(k, str) and isinstance(v, str)})
     docs = {cid: (c.get("name", ""), c["description"]) for nid in t["nodes"]
             for kind in ("componentSets", "components")
             for cid, c in ((raw["nodes"].get(nid) or {}).get(kind) or {}).items()
             if isinstance(c, dict) and isinstance(c.get("description"), str) and c["description"].strip()}
-    return tokens, docs
+    sets = {sid: c.get("name", "") for nid in t["nodes"]
+            for sid, c in ((raw["nodes"].get(nid) or {}).get("componentSets") or {}).items() if isinstance(c, dict)}
+    components = {cid: (c.get("name", ""), sets.get(c.get("componentSetId", ""))) for nid in t["nodes"]
+                  for cid, c in ((raw["nodes"].get(nid) or {}).get("components") or {}).items() if isinstance(c, dict)}
+    return Library(tokens=tokens, docs=docs, components=components)
 
 
 def refresh_comments(client: Client, t: dict, troot: Path) -> bool:
@@ -1287,8 +1488,7 @@ def refresh_comments(client: Client, t: dict, troot: Path) -> bool:
     groups = target_groups(t, troot, raw) if raw else {}
     sections, threads, elsewhere = write_comments(troot, groups)
     if raw:
-        tokens, docs = readme_inputs(t, troot, raw)
-        write_readmes(troot, groups, tokens, docs, sections)
+        write_readmes(troot, groups, readme_inputs(t, troot, raw), sections)
     open_count = sum(not th["resolved_at"] for th in threads)
     print(f"{t['name']}: {len(threads)} threads ({open_count} open, {len(comments)} comments, "
           f"{new_count} new since the last fetch); {len(threads) - len(elsewhere)} in {len(sections)} snapshot "
@@ -1372,8 +1572,7 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
                 print(f"WARNING: Figma returned no image for {missing}")
             download_all({urls[i]: troot / new[i]["file"] for i in to_render if urls.get(i)})
 
-        tokens, docs = readme_inputs(t, troot, raw)
-        write_readmes(troot, groups, tokens, docs, write_comments(troot, groups)[0])
+        write_readmes(troot, groups, readme_inputs(t, troot, raw), write_comments(troot, groups)[0])
 
         watch, watched = watch_changes(t, raw["nodes"], state.get("watch", {}))
         if added or removed or changed or watched or (not old and new):
