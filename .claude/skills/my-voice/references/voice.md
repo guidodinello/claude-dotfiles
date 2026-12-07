@@ -22,6 +22,8 @@ is public).
 - A short ack is one casual word and the point ("cool, good to know …!"), not a stacked
   "perfect, thanks <name>! …" opener. He often pairs it with an emoji reaction on their
   message, so when suggesting an ack, suggest the reaction too (18 Nov 2026).
+- When someone just tells him he isn't needed for something, the ack is the bare ack. No "let me
+  know how it goes", no help offer (4 Dec 2026).
 
 ## Sentences
 
@@ -93,6 +95,8 @@ is public).
 - In a group message, ask the group ("what do you guys think?"). Don't name who owes something in
   front of others.
 - When giving a date, ground it in what is left and who owns the open pieces.
+- After review feedback to a colleague, close with a short reassuring line that puts the nitpicks in
+  proportion ("but beyond the small stuff it's spot on") (4 Dec 2026).
 
 ## Checklist (run before showing a draft)
 
