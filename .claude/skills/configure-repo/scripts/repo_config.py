@@ -14,8 +14,6 @@ Run: python3 repo_config.py scan [--project DIR] [--config-dir DIR] [--json]
      python3 repo_config.py disable-mcp [--project DIR] [--config-dir DIR] NAME [NAME ...]
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os

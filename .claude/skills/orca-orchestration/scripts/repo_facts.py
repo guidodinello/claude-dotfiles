@@ -8,7 +8,6 @@ unless `@branch` is given) the merge methods a PR may use, the approvals require
 a push dismisses approvals, the required status checks, and the workflow files. Read-only:
 it only calls `gh api` with GET. Exit 1 when a repo cannot be read.
 """
-from __future__ import annotations
 
 import json
 import subprocess

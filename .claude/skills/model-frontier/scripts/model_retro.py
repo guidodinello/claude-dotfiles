@@ -26,8 +26,6 @@ Usage:
   model_retro.py verified --id ID --item N
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime as dt
 import json

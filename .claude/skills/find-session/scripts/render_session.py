@@ -38,8 +38,6 @@ Usage:
       [--also-prefix ~/orca/workspaces/app] [--since 2026-11-01] [--chunk-bytes 750000] [--config-dir ~/.claude-work]
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os
