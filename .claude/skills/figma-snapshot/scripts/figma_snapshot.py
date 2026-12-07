@@ -1246,7 +1246,15 @@ def png_unfilter(raw: bytes, height: int, stride: int, bpp: int) -> bytearray:
 def read_png(path: Path) -> Image:
     """A stdlib PNG reader for what Figma exports and browsers screenshot: 8-bit gray, RGB or RGBA, not
     interlaced. Anything else fails with a message instead of a wrong image."""
-    data = path.read_bytes()
+    if not path.is_file():
+        raise SnapshotError(f"no PNG at {path}")
+    try:
+        return decode_png(path, path.read_bytes())
+    except (zlib.error, struct.error, IndexError, ValueError) as e:
+        raise SnapshotError(f"{path}: truncated or corrupt PNG ({e})") from e
+
+
+def decode_png(path: Path, data: bytes) -> Image:
     if data[:8] != PNG_SIGNATURE:
         raise SnapshotError(f"{path}: not a PNG")
     pos, idat, header = 8, [], None
@@ -1267,7 +1275,10 @@ def read_png(path: Path) -> Image:
         raise SnapshotError(f"{path}: only 8-bit, non-interlaced gray, RGB or RGBA PNGs are supported "
                             f"(bit depth {depth}, color type {color}, interlace {interlace}); re-save it as 8-bit RGBA")
     bpp = PNG_CHANNELS[color]
-    pixels = png_unfilter(zlib.decompress(b"".join(idat)), height, width * bpp, bpp)
+    raw = zlib.decompress(b"".join(idat))
+    if len(raw) < height * (width * bpp + 1):
+        raise SnapshotError(f"{path}: truncated PNG (image data ends early)")
+    pixels = png_unfilter(raw, height, width * bpp, bpp)
     if bpp == 3:
         return Image(width, height, pixels)
     rgb = bytearray(width * height * 3)
@@ -1300,12 +1311,14 @@ def color_delta(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
 
 
 def parse_box(text: str, parts: int = 4) -> tuple[int, ...]:
+    """X,Y,W,H with none negative, or DX,DY (parts=2), which may be negative."""
     try:
         values = tuple(int(v) for v in text.split(","))
     except ValueError:
         values = ()
-    if len(values) != parts or any(v < 0 for v in values[2:]):
-        raise SnapshotError(f"expected {parts} comma-separated integers, got {text!r}")
+    if len(values) != parts or (parts == 4 and any(v < 0 for v in values)):
+        raise SnapshotError(f"expected {parts} comma-separated integers"
+                            f"{', none negative' if parts == 4 else ''}, got {text!r}")
     return values
 
 
@@ -1460,7 +1473,10 @@ def resolve_design(root: Path, design: str) -> Path:
     screens = load_json(root / target / "state.json", {}).get("screens", {})
     if node.replace("-", ":") not in screens:
         raise SnapshotError(f"{target} has no screen {node} in state.json; pull it first")
-    return inside(root / target, screens[node.replace("-", ":")]["file"])
+    path = inside(root / target, screens[node.replace("-", ":")]["file"])
+    if not path.is_file():
+        raise SnapshotError(f"{target}:{node} has no rendered PNG at {path}; pull it without --no-render")
+    return path
 
 
 def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Image, cmp: Comparison,
@@ -1492,7 +1508,8 @@ def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Imag
 
 def cmd_compare(root: Path, shot_arg: str, design_arg: str, out: str | None, threshold: float,
                 ignore: list[str], crop_arg: str | None, offset_arg: str | None, aa: bool) -> int:
-    """Offline. Exit 0 when nothing differs, 10 when some region does."""
+    """Offline. Exit 10 when some region differs, 0 when none does beyond anti-aliasing and 1px shifts
+    (`aa` off, the --strict flag, counts those too)."""
     shot_path, design_path = Path(shot_arg), resolve_design(root, design_arg)
     design, shot = read_png(design_path), read_png(shot_path)
     notes = []
@@ -1502,6 +1519,9 @@ def cmd_compare(root: Path, shot_arg: str, design_arg: str, out: str | None, thr
     offset = parse_box(offset_arg, 2) if offset_arg else (0, 0)
     if offset_arg:
         notes.append(f"Screenshot shifted by {offset_arg} (dx, dy)")
+    if min(offset) < 0:
+        notes.append(f"The screenshot's first {max(-offset[0], 0)} columns and {max(-offset[1], 0)} rows fall "
+                     "outside the design and are not compared")
     boxes = [parse_box(b) for b in ignore]
     notes += [f"Ignored {b} (x, y, w, h, design px)" for b in ignore]
     cmp = compare_images(design, shot, offset, threshold, boxes, aa)

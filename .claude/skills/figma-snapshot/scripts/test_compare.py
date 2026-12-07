@@ -163,6 +163,30 @@ class CommandTest(unittest.TestCase):
         with self.assertRaises(fs.SnapshotError):
             fs.cmd_compare(self.root, str(self.shot), "t:9:9", None, 0.1, [], None, None, True)
 
+    def test_missing_or_corrupt_pngs_fail_with_a_message(self):
+        with self.assertRaisesRegex(fs.SnapshotError, "no PNG at"):
+            self.run_compare()
+        fs.write_png(self.shot, image(32, 32))
+        data = self.shot.read_bytes()
+        self.shot.write_bytes(data[:len(data) // 2])
+        with self.assertRaisesRegex(fs.SnapshotError, "truncated or corrupt|truncated PNG"):
+            self.run_compare()
+        (self.root / "t" / "g" / "01-home.png").unlink()
+        with self.assertRaisesRegex(fs.SnapshotError, "without --no-render"):
+            self.run_compare()
+
+    def test_a_negative_crop_or_ignore_origin_is_refused(self):
+        fs.write_png(self.shot, image(32, 32))
+        with self.assertRaises(fs.SnapshotError):
+            self.run_compare(crop_arg="-1,0,10,10")
+        with self.assertRaises(fs.SnapshotError):
+            self.run_compare(ignore=["0,-2,4,4"])
+
+    def test_a_negative_offset_notes_the_strip_left_out(self):
+        fs.write_png(self.shot, image(32, 32))
+        self.run_compare(offset_arg="-5,-3")
+        self.assertIn("first 5 columns and 3 rows fall outside", (self.root / "shot.compare.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

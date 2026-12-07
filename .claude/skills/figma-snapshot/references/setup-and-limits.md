@@ -125,7 +125,7 @@ Regenerating the READMEs after a skill update costs no Tier 1 call: `pull --forc
 - The compared area is the union of both images (after `--crop`, then `--offset`). Pixels that only one image covers count as different, so a size difference shows up instead of being scaled away.
 - Differing pixels are grouped on a 16 px grid into regions (touching cells join), each listed with its box in image pixels and CSS pixels (÷ 2) and the share of its pixels that differ. Largest first, up to 20.
 - Files: `<shot>.compare-side.png`, `<shot>.compare-overlay.png`, `<shot>.compare-diff.png`, `<shot>.compare.md`.
-- A negative offset needs the `=` form, `--offset=-5,-3`, so argparse doesn't read it as an option.
+- A negative offset needs the `=` form, `--offset=-5,-3`, so argparse doesn't read it as an option. The screenshot's first 5 columns and 3 rows then fall outside the design and are not compared; the report says so.
 
 ## Rate limits
 

@@ -33,9 +33,9 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 
 ## Design Comparison
 
-`compare <screenshot.png> <design>` is offline (no Figma call, no dependency). `<design>` is a snapshot PNG path or `<target>:<screen node id>`. Capture the screenshot at the Figma frame size ×2, like the snapshot PNGs. It writes a side-by-side image, a 50% overlay, a diff image (differences red, anti-aliasing yellow, ignored areas blue, each differing region boxed in magenta) and a report, next to the screenshot or in `--out`. Exit 0: nothing differs; exit 10: some region does.
+`compare <screenshot.png> <design>` is offline (no Figma call, no dependency). `<design>` is a snapshot PNG path or `<target>:<screen node id>`. Capture the screenshot at the Figma frame size ×2, like the snapshot PNGs. It writes a side-by-side image, a 50% overlay, a diff image (differences red, anti-aliasing yellow, ignored areas blue, the 20 largest differing regions boxed in magenta) and a report, next to the screenshot or in `--out`. Exit 10: some region differs; exit 0: none does beyond anti-aliasing and 1px shifts (use `--strict` to count them).
 
-- Before saying a screen matches the design, open the diff image and list each boxed difference with its cause (spacing, size, color, font, missing or extra element, copy). The mismatch % is not the verdict: 1% can be a wrong button color, and 10% can be a date that is meant to differ.
+- Before saying a screen matches the design, open the diff image and list each boxed difference with its cause (spacing, size, color, font, missing or extra element, copy). Boxes and the report table stop at 20 regions; red pixels outside any box are differences too. The mismatch % is not the verdict: 1% can be a wrong button color, and 10% can be a date that is meant to differ.
 - Never scale either image to make the sizes agree. When the report warns that sizes differ, fix the capture size, or align with `--crop X,Y,W,H` (screenshot pixels) and `--offset=DX,DY`.
 - Skip content that is meant to differ (dates, names, avatars) with `--ignore X,Y,W,H` in design pixels, and say in the report what was ignored and why.
 
