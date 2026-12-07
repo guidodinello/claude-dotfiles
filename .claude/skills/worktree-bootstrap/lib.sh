@@ -6,7 +6,8 @@
 # every project value (prefixes, port bases, repo names) is an argument.
 #
 # Needs bash 3.2+, git 2.31+, awk, grep, cksum. Port helpers need lsof, the
-# Docker helpers need docker, the HTTP helpers need curl, the Node helper nvm.
+# Docker helpers need docker, the HTTP helpers need curl, the Node helper fnm
+# or nvm.
 
 log() { echo "==> $*"; }
 warn() { echo "==> WARNING: $*" >&2; }
@@ -337,10 +338,10 @@ record_bootstrap_status() {
 
 # --- runtimes and services --------------------------------------------------
 
-# Activates the repo's .nvmrc Node through nvm. nvm.sh is not safe under
-# `set -eu`, so both are lifted around it.
+# Activates the repo's .nvmrc Node through fnm, or through nvm on a machine
+# without fnm. nvm.sh is not safe under `set -eu`, so both are lifted around it.
 use_repo_node() {
-  local dir="$1" nvm_dir="${NVM_DIR:-$HOME/.nvm}" rc=0
+  local dir="$1" nvm_dir="${NVM_DIR:-$HOME/.nvm}" version rc=0
   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
   export COREPACK_ENABLE_AUTO_PIN=0
   if [ ! -f "$dir/.nvmrc" ]; then
@@ -348,13 +349,26 @@ use_repo_node() {
     log "no .nvmrc, using node $(node -v) from PATH"
     return 0
   fi
-  [ -s "$nvm_dir/nvm.sh" ] || die "$dir/.nvmrc needs nvm, not found at $nvm_dir"
-  set +eu
-  # shellcheck disable=SC1091
-  . "$nvm_dir/nvm.sh"
-  (cd "$dir" && nvm install >/dev/null) && nvm use --silent "$(cat "$dir/.nvmrc")" >/dev/null || rc=$?
-  set -eu
-  [ "$rc" -eq 0 ] || die "nvm could not activate $dir/.nvmrc"
+  if command -v fnm >/dev/null 2>&1; then
+    version="$(tr -d '[:space:]' <"$dir/.nvmrc")"
+    # A fresh `fnm env` gives this script its own Node, apart from the shell
+    # that launched it.
+    eval "$(fnm env --shell bash)"
+    # Twice: fnm 1.39.0 with FNM_COREPACK_ENABLED set installs a missing
+    # version without switching to it. The second call is a no-op otherwise.
+    fnm use --install-if-missing --log-level=error "$version" &&
+      fnm use --log-level=error "$version" ||
+      die "fnm could not activate $dir/.nvmrc"
+  elif [ -s "$nvm_dir/nvm.sh" ]; then
+    set +eu
+    # shellcheck disable=SC1091
+    . "$nvm_dir/nvm.sh"
+    (cd "$dir" && nvm install >/dev/null) && nvm use --silent "$(cat "$dir/.nvmrc")" >/dev/null || rc=$?
+    set -eu
+    [ "$rc" -eq 0 ] || die "nvm could not activate $dir/.nvmrc"
+  else
+    die "$dir/.nvmrc needs fnm on PATH or nvm at $nvm_dir"
+  fi
   log "node $(node -v)"
 }
 
