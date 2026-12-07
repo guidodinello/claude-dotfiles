@@ -34,6 +34,11 @@ unmodified as [`LICENSE`](LICENSE).
 - #126: `SKILL.md` links to the vendored format
   files in this directory instead of a missing `../grill-with-docs/`, and the
   description line is shortened.
+- #103: `SKILL.md` step 1 gained the "Scope before you scan: YAGNI" block from
+  upstream `improve-codebase-architecture/SKILL.md` at `b2fb441` (2026-12-07),
+  plus "on the integration branch if there is one". The rest of that upstream
+  version (HTML report, `GLOSSARY.md`, the `codebase-design`, `grilling` and
+  `domain-modeling` skills) is not synced, so the pinned commit stays.
 
 ## Updating
 
