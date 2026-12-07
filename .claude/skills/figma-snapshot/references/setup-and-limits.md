@@ -94,7 +94,11 @@ A forced pull of an unchanged file version never calls `/images`; it only render
 | `comments.json` | The last `/comments` response, trimmed: id, reply parent, pin number, dates, Figma handle, markdown message, anchor node id, reaction count. No emails |
 | `COMMENTS.md` | Comment index: which group READMEs have comments, plus the threads anchored nowhere in the snapshot (on the canvas, or on a page the target doesn't cover) |
 
-Each screen's Styles section lists every text style (family, weight, size/line height, color) with the copy that uses it, plus fills, strokes, icon colors, radii and non-zero auto-layout padding and gap, with the layer names. Mixed styles inside one text layer show only the base style; look in `nodes.json` for those.
+Each screen's Layout section is the frame tree, one line per frame or instance, indented by depth: direction (`row`, `column`, `grid`, `wrap`), width × height (`fill`, `hug`, or px when fixed), gap, padding, `justify`/`align` when not start, min/max width and height, `absolute`, and `clip` on auto-layout frames that hide overflow. A value bound to a Figma variable shows its name, `16(Space/4)`. Text and vector layers are left out, an instance is a leaf shown as `[Set: Prop=value, …]`, identical siblings collapse into `N × line`, and the tree stops at depth 6 and 80 lines.
+
+The Component instances section lists each distinct component set and property combination on the screen (variants, booleans, text, swapped instances by name), with counts.
+
+Each screen's Styles section lists every text style (family, weight, size/line height, tracking, case, underline, alignment, truncation and line clamp, paragraph gap, color) with the copy that uses it, plus fills, strokes, icon colors, radii, shadows and blurs (marked `style` when an effect style is applied), layer opacity and blend modes, with the layer names. Auto-layout spacing is in the Layout section only. Mixed styles inside one text layer show only the base style; look in `nodes.json` for those.
 
 Each value is marked `token` (bound to a Figma variable) or `raw` (typed by hand); on text lines the token is the font size's. The REST API returns variable ids, not names (the variables endpoints need an Enterprise plan), so a token shows as a short id such as `token 12:345` unless `<target>/variables.json` names it:
 
