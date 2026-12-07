@@ -6,8 +6,6 @@ file a symlink into the repo, the way sync.sh links them into ~/.claude. The sym
 matter: both scripts must derive <config>/reminders and <config>/projects from the linked
 path, not from the repo file the link points to."""
 
-from __future__ import annotations
-
 import json
 import subprocess
 import sys

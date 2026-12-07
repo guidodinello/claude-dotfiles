@@ -18,8 +18,6 @@ also stores the injected system prompt, which mentions many common words.
 chosen one in its own directory.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import math

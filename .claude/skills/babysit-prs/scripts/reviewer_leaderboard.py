@@ -45,8 +45,6 @@ Caveats:
   line) matches any finding on the same path.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import re

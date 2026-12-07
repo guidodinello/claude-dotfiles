@@ -1,5 +1,4 @@
 """Unit tests for repo_facts.py. Run: python3 -I test_repo_facts.py."""
-from __future__ import annotations
 
 import os
 import sys

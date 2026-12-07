@@ -26,8 +26,6 @@ stopping. `stop_hook_active` (already continuing because of a Stop hook) also ex
 it blocks at most once per turn and can never loop.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import sys

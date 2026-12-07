@@ -28,8 +28,6 @@ matched folder is skipped with everything below it. A pattern without a slash al
 matches a bare name at any depth below, so `task-*.md` covers every run folder.
 """
 
-from __future__ import annotations
-
 import fnmatch
 import re
 import sys
