@@ -85,7 +85,8 @@ class CommentsTest(unittest.TestCase):
     def test_resolved_thread_comes_after_open_ones_with_its_date(self):
         self.assertIn("resolved 2026-11-25", self.readme)
         self.assertLess(self.readme.index("### Open (2)"), self.readme.index("### Resolved (1"))
-        self.assertIn("> Old note / second line", self.readme)
+        self.assertIn("  > Old note\n", self.readme)
+        self.assertNotIn("second line", self.readme)
 
     def test_unanchored_and_other_page_comments_go_to_the_index(self):
         self.assertIn("## Unanchored or on other pages", self.index)
@@ -141,6 +142,40 @@ class FailureTest(unittest.TestCase):
         with self.assertRaises(fs.RateLimited):
             fs.cmd_comments(client, self.root, self.targets)  # ty: ignore[invalid-argument-type]
         self.assertEqual(client.calls, 1)
+
+
+class StaleNodesTest(unittest.TestCase):
+    def test_a_node_added_since_the_last_pull_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "t").mkdir()
+            (root / "t" / "nodes.json").write_text(json.dumps({"nodes": {"0:1": {"document": PAGE}}}))
+            target = {"name": "t", "file_key": "abc", "nodes": ["0:1", "8:8"]}
+            self.assertEqual(fs.cmd_comments(FakeClient(COMMENTS), root, [target]), 0)  # ty: ignore[invalid-argument-type]
+            self.assertIn("> Make the title bigger", (root / "t" / "flows" / "README.md").read_text())
+
+
+class PullRefreshTest(unittest.TestCase):
+    def test_an_up_to_date_pull_still_refreshes_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "t").mkdir()
+            (root / "t" / "state.json").write_text(json.dumps({"version": "v1", "screens": {}}))
+            client = MetaClient(root)
+            fs.cmd_pull(client, root, [{"name": "t", "file_key": "abc", "nodes": ["0:1"]}],  # ty: ignore[invalid-argument-type]
+                        force=False, nodes_json=None, render=False)
+            self.assertIn(("/files/abc/comments?as_md=true", 2), client.calls)
+            self.assertTrue((root / "t" / "COMMENTS.md").exists())
+
+
+class MetaClient(FakeClient):
+    def __init__(self, root: Path):
+        super().__init__(COMMENTS)
+        self.ledger = fs.Ledger(path=root / "tier1-ledger.json", budget=15, allow_over=False)
+
+    def get(self, path: str, tier: int) -> dict:
+        self.calls.append((path, tier))
+        return {"file": {"version": "v1", "last_touched_at": "x"}} if path.endswith("/meta") else self.body
 
 
 if __name__ == "__main__":

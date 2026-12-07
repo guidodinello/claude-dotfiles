@@ -828,7 +828,7 @@ def thread_lines(t: dict, where: str | None) -> list[str]:
     head = (f"- {pin}**{clean(t['handle'])}**, {t['created_at'][:10]}, {status}"
             + (f", on {where}" if where else "") + (f", {t['reactions']} reactions" if t["reactions"] else ""))
     if t["resolved_at"]:
-        first = one_line(t["message"])[:200]
+        first = clean(next((line for line in t["message"].splitlines() if line.strip()), ""), 200)
         return [head + (f", {len(t['replies'])} replies" if t["replies"] else ""), f"  > {first}"]
     lines = [head] + quoted(t["message"], "  ")
     for r in t["replies"]:
@@ -1445,6 +1445,8 @@ def same_version_report(changed: list[str], prev: dict[str, Node], now: dict[str
 def target_groups(t: dict, troot: Path, raw: dict) -> dict[Path, Group]:
     groups: dict[Path, Group] = {}
     for nid in t["nodes"]:
+        if not raw["nodes"].get(nid):
+            continue
         doc = raw["nodes"][nid]["document"]
         for g in collect_groups(doc, troot / slug(doc["name"])):
             groups[g.dir] = g
@@ -1456,38 +1458,42 @@ def readme_inputs(t: dict, troot: Path, raw: dict) -> Library:
                            if isinstance(k, str) and isinstance(v, str)})
     docs = {cid: (c.get("name", ""), c["description"]) for nid in t["nodes"]
             for kind in ("componentSets", "components")
-            for cid, c in (raw["nodes"][nid].get(kind) or {}).items()
+            for cid, c in ((raw["nodes"].get(nid) or {}).get(kind) or {}).items()
             if isinstance(c, dict) and isinstance(c.get("description"), str) and c["description"].strip()}
-    sets = {sid: c.get("name", "") for nid in t["nodes"] for sid, c in (raw["nodes"][nid].get("componentSets") or {}).items()
-            if isinstance(c, dict)}
+    sets = {sid: c.get("name", "") for nid in t["nodes"]
+            for sid, c in ((raw["nodes"].get(nid) or {}).get("componentSets") or {}).items() if isinstance(c, dict)}
     components = {cid: (c.get("name", ""), sets.get(c.get("componentSetId", ""))) for nid in t["nodes"]
-                  for cid, c in (raw["nodes"][nid].get("components") or {}).items() if isinstance(c, dict)}
+                  for cid, c in ((raw["nodes"].get(nid) or {}).get("components") or {}).items() if isinstance(c, dict)}
     return Library(tokens=tokens, docs=docs, components=components)
 
 
+def refresh_comments(client: Client, t: dict, troot: Path) -> bool:
+    """Fetch the comments (Tier 2) and rewrite the READMEs and COMMENTS.md from the saved nodes.json, so no
+    Tier 1 call is needed. A 429 propagates and stops the run; any other failure is reported and returns False,
+    leaving the last fetched comments in place."""
+    try:
+        comments, new_count = fetch_comments(client, t, troot)
+    except RateLimited:
+        raise
+    except (SnapshotError, OSError, ValueError) as e:
+        print(f"{t['name']}: comments not fetched (a 403 means comments are off for this file, or the token "
+              f"lacks file_comments:read): {e}")
+        return False
+    raw = None if is_check_only(t) else load_json(troot / "nodes.json", None)
+    groups = target_groups(t, troot, raw) if raw else {}
+    sections, threads, elsewhere = write_comments(troot, groups)
+    if raw:
+        write_readmes(troot, groups, readme_inputs(t, troot, raw), sections)
+    open_count = sum(not th["resolved_at"] for th in threads)
+    print(f"{t['name']}: {len(threads)} threads ({open_count} open, {len(comments)} comments, "
+          f"{new_count} new since the last fetch); {len(threads) - len(elsewhere)} in {len(sections)} snapshot "
+          f"folders, {len(elsewhere)} unanchored or on other pages. See {troot / 'COMMENTS.md'}")
+    return True
+
+
 def cmd_comments(client: Client, root: Path, targets: list[dict]) -> int:
-    """Tier 2 only. Rewrites the group READMEs from the saved nodes.json, so no Tier 1 call is needed."""
-    failed = 0
-    for t in targets:
-        troot = root / t["name"]
-        try:
-            comments, new_count = fetch_comments(client, t, troot)
-        except RateLimited:
-            raise
-        except SnapshotError as e:
-            failed += 1
-            print(f"{t['name']}: comments not fetched (a 403 means comments are off for this file, or the token "
-                  f"lacks file_comments:read): {e}")
-            continue
-        raw = None if is_check_only(t) else load_json(troot / "nodes.json", None)
-        groups = target_groups(t, troot, raw) if raw else {}
-        sections, threads, elsewhere = write_comments(troot, groups)
-        if raw:
-            write_readmes(troot, groups, readme_inputs(t, troot, raw), sections)
-        open_count = sum(not th["resolved_at"] for th in threads)
-        print(f"{t['name']}: {len(threads)} threads ({open_count} open, {len(comments)} comments, "
-              f"{new_count} new since the last fetch); {len(threads) - len(elsewhere)} in {len(sections)} snapshot "
-              f"folders, {len(elsewhere)} unanchored or on other pages. See {troot / 'COMMENTS.md'}")
+    """Tier 2 only."""
+    failed = sum(not refresh_comments(client, t, root / t["name"]) for t in targets)
     return 1 if failed else 0
 
 
@@ -1503,6 +1509,8 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         meta = client.get(f"/files/{t['file_key']}/meta", 3)["file"]
         if meta["version"] == state.get("version") and not force:
             print(f"{t['name']}: up to date (version {meta['version']}), no Tier 1 call made")
+            if not dry_run:
+                refresh_comments(client, t, troot)
             continue
         same_version = meta["version"] == state.get("version")
         prev_path = troot / "nodes.json"
@@ -1559,11 +1567,6 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
                 print(f"WARNING: Figma returned no image for {missing}")
             download_all({urls[i]: troot / new[i]["file"] for i in to_render if urls.get(i)})
 
-        if not nodes_json:
-            try:
-                fetch_comments(client, t, troot)
-            except SnapshotError as e:
-                print(f"{t['name']}: comments not refreshed, the READMEs keep the last fetch: {e}")
         write_readmes(troot, groups, readme_inputs(t, troot, raw), write_comments(troot, groups)[0])
 
         watch, watched = watch_changes(t, raw["nodes"], state.get("watch", {}))
@@ -1583,6 +1586,8 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
             print(f"  {line}")
         if t.get("code_tokens"):
             run_drift(t, troot, root)
+        if not nodes_json:
+            refresh_comments(client, t, troot)
     print(client.ledger.summary())
     return 0
 

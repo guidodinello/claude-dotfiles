@@ -42,7 +42,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | 429 | Stop. Report the `Retry-After` value and the limit type; don't retry. A Tier 1 429 is recorded in the ledger, and `pull` refuses Tier 1 calls until its `Retry-After` ends (`--over-budget` doesn't lift it) |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
 | "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
-| Need the designers' comments, or to know if a thread changed | `comments [target]`: one Tier 2 call per target, no Tier 1. `pull` refreshes them too. Open threads go in the group README of the screen they sit on; unanchored ones and ones on pages the target doesn't snapshot go in `COMMENTS.md` |
+| Need the designers' comments, or to know if a thread changed | `comments [target]`: one Tier 2 call per target, no Tier 1. `pull` refreshes them too, even when the version is unchanged. Open threads go in the group README of the screen they sit on; unanchored ones and ones on pages the target doesn't snapshot go in `COMMENTS.md` |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
 | Want to know where a file changed, without snapshotting it | `add <url> --watch` on a specific page, section or frame. It rides the next pull's call. Never watch every page of a big file |
 | `pull` refuses: "pulled N min ago" | Add every node you need first, then pull once. Use `--again` only when the user agrees the extra call is worth it |
