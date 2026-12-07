@@ -6,7 +6,7 @@ remind.py, which this hook imports (the way dev-docs-index-check.py reuses check
 Spec: docs/reminders.md.
 
 SessionStart prints, as context for Claude (plain stdout on exit 0):
-  - `session_id: <id> (remind command: python3 -I <abs path>/remind.py)`, so the remind
+  - `session_id: <id> (remind command: python3.14 -I <abs path>/remind.py)`, so the remind
     skill can record which session owns a reminder, and run the exact command the
     settings allow rule matches (a `~/` spelling would not match it);
   - the payload for each due reminder this session owns and has not been given yet;
@@ -64,8 +64,8 @@ def payload(reminder: Reminder, script: Path) -> str:
     else:
         lines.append(f"PLAN MISSING: {reminder.plan} does not exist. Tell the user.")
     lines.append(
-        f"When it is finished, close it with `python3 -I {script} done {reminder.id}`, "
-        f"or postpone it with `python3 -I {script} snooze {reminder.id} <2d|YYYY-MM-DD>`."
+        f"When it is finished, close it with `python3.14 -I {script} done {reminder.id}`, "
+        f"or postpone it with `python3.14 -I {script} snooze {reminder.id} <2d|YYYY-MM-DD>`."
     )
     return "\n".join(lines)
 
@@ -100,7 +100,7 @@ def run(data: dict[str, Any], remind: ModuleType) -> list[str]:
 
     out = Output()
     if event == "SessionStart":
-        out.add(f"session_id: {session_id} (remind command: python3 -I {remind.SCRIPT})")
+        out.add(f"session_id: {session_id} (remind command: python3.14 -I {remind.SCRIPT})")
     delivered_now: set[str] = set()
     for reminder in due:
         if reminder.session_id != session_id or session_id in reminder.delivered_to:

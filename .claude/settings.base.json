@@ -3,10 +3,10 @@
     "allow": [
       "Read(./**)",
       "Bash(rtk gain:*)",
-      "Bash(python3 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py list:*)",
-      "Bash(python3 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py plan-path:*)",
-      "Bash(python3 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py done:*)",
-      "Bash(python3 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py snooze:*)",
+      "Bash(python3.14 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py list:*)",
+      "Bash(python3.14 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py plan-path:*)",
+      "Bash(python3.14 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py done:*)",
+      "Bash(python3.14 -I {{CONFIG_DIR}}/skills/remind/scripts/remind.py snooze:*)",
       "mcp__plugin_engram_engram__mem_context",
       "mcp__engram__mem_context",
       "mcp__engram__mem_save",
@@ -195,7 +195,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I {{CONFIG_DIR}}/hooks/dev-docs-index-check.py"
+            "command": "python3.14 -I {{CONFIG_DIR}}/hooks/dev-docs-index-check.py"
           }
         ]
       }
@@ -205,7 +205,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I {{CONFIG_DIR}}/hooks/reminders.py"
+            "command": "python3.14 -I {{CONFIG_DIR}}/hooks/reminders.py"
           }
         ]
       }
@@ -215,7 +215,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I {{CONFIG_DIR}}/hooks/reminders.py"
+            "command": "python3.14 -I {{CONFIG_DIR}}/hooks/reminders.py"
           }
         ]
       }
