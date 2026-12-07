@@ -189,6 +189,12 @@ class RegionTest(unittest.TestCase):
         regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions
         self.assertNotIn("Page / Cell", [r.layer for r in regions])
 
+    def test_a_layer_exactly_at_the_limit_never_gives_a_wider_box(self):
+        screen = node("1:2", "Home", 0, 0, 100, 100, [node("2:1", "Row", 4, 0, 32, 8)])
+        shot = paint(image(200, 200), 0, 4, 200, 4, BLACK)
+        regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions
+        self.assertTrue(all(r.w <= 64 for r in regions), [(r.x, r.w) for r in regions])
+
     def test_a_clipping_frame_cuts_its_childrens_boxes(self):
         screen = node("1:2", "Home", 0, 0, 100, 100, [
             node("2:1", "Scroll", 0, 0, 100, 50, [node("2:2", "Body", 0, 0, 100, 100)], clipsContent=True),
@@ -285,6 +291,19 @@ class CommandTest(unittest.TestCase):
         fs.write_png(self.shot, paint(image(40, 40), 25, 23, 4, 4, BLACK))
         self.assertEqual(self.run_compare(region_arg="16,16,16,16", offset_arg="-5,-3"), 0)
         self.assertEqual(self.run_compare(region_arg="16,16,16,16"), fs.EXIT_CHANGED)
+
+    def test_region_keeps_the_negative_offset_note(self):
+        fs.write_png(self.shot, image(40, 40))
+        self.run_compare(region_arg="16,16,16,16", offset_arg="-5,-3")
+        report = (self.root / "shot.region-16-16-16-16.compare.md").read_text()
+        self.assertIn("first 5 columns and 3 rows fall outside", report)
+
+    def test_a_broken_nodes_json_only_drops_the_layer_names(self):
+        fs.write_png(self.shot, image(32, 32))
+        (self.root / "t" / "nodes.json").write_text('{"nodes": {"1:2": {"docu')
+        self.assertEqual(self.run_compare(), 0)
+        (self.root / "t" / "nodes.json").write_text('{"nodes": {"1:2": {}}}')
+        self.assertEqual(self.run_compare(), 0)
 
     def test_node_compares_only_that_layer_and_names_it(self):
         frame = node("1:2", "Home", 0, 0, 16, 16, [node("I1:5;7:8", "Card", 8, 8, 8, 8)])

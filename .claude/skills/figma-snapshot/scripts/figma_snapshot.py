@@ -1349,7 +1349,7 @@ class Layer:
     h: int
 
     def holds(self, x: int, y: int, w: int = 0, h: int = 0) -> bool:
-        return self.x <= x and self.y <= y and x + w <= self.x + self.w and y + h <= self.y + self.h
+        return self.x <= x and self.y <= y and x + max(w, 1) <= self.x + self.w and y + max(h, 1) <= self.y + self.h
 
 
 @dataclass(slots=True)
@@ -1651,10 +1651,13 @@ def design_frame(root: Path, design: str) -> Node | None:
     if design.lower().endswith(".png"):
         return None
     target, _, node = design.partition(":")
-    raw = load_json(root / target / "nodes.json", None) or {}
-    for entry in (raw.get("nodes") or {}).values():
-        if entry and (found := find_node(entry["document"], node.replace("-", ":"))):
-            return found
+    try:
+        raw = load_json(root / target / "nodes.json", None) or {}
+        for entry in (raw.get("nodes") or {}).values():
+            if entry and (found := find_node(entry["document"], node.replace("-", ":"))):
+                return found
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
     return None
 
 
@@ -1715,11 +1718,11 @@ def cmd_compare(root: Path, shot_arg: str, design_arg: str, out: str | None, thr
         region = parse_box(region_arg)
         notes.append(f"Compared only the region {region_arg} (x, y, w, h, design px)")
         suffix = ".region-" + region_arg.replace(",", "-")
-    if region:
-        design, shot, offset = cut_region(design, shot, offset, region)
-    elif min(offset) < 0:
+    if min(offset) < 0:
         notes.append(f"The screenshot's first {max(-offset[0], 0)} columns and {max(-offset[1], 0)} rows fall "
                      "outside the design and are not compared")
+    if region:
+        design, shot, offset = cut_region(design, shot, offset, region)
     origin = (region[0], region[1]) if region else (0, 0)
     boxes = [(b[0] - origin[0], b[1] - origin[1], b[2], b[3]) for b in map(parse_box, ignore)]
     notes += [f"Ignored {b} (x, y, w, h, design px)" for b in ignore]
