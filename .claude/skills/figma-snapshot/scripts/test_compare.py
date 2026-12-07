@@ -293,7 +293,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.run_compare(node_arg="I1:5;7:8"), fs.EXIT_CHANGED)
         report = (self.root / "shot.node-I1-5-7-8.compare.md").read_text()
         self.assertIn("Compared only layer Card", report)
-        self.assertIn("| 1 | 16, 16 | 16 x 16 | 8, 8, 8 x 8 | 6% | Card |", report)
+        self.assertIn("| 1 | 16, 16 | 16 x 16 | 8, 8, 8 x 8 | 6% | Card (`I1:5;7:8`) |", report)
         with self.assertRaisesRegex(fs.SnapshotError, "not a visible layer"):
             self.run_compare(node_arg="9:9")
 

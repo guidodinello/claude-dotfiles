@@ -1360,6 +1360,7 @@ class Region:
     h: int
     share: float
     layer: str = ""
+    layer_id: str = ""
 
 
 @dataclass(slots=True)
@@ -1449,7 +1450,7 @@ def diff_regions(mask: bytearray, width: int, height: int,
                    for cx, cy in cells)
         layer = owner or (deepest_layer(layers, *tight_box(mask, width, height, cells)) if layers else None)
         regions.append(Region(x0, y0, x1 - x0, y1 - y0, sum(counts[c] for c in cells) / area,
-                              layer.path if layer else ""))
+                              layer.path if layer else "", layer.id if layer else ""))
     return sorted(regions, key=lambda r: r.w * r.h, reverse=True)
 
 
@@ -1628,17 +1629,21 @@ def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Imag
     if cmp.regions:
         lines += [f"Regions are split at {COMPARE_REGION_MAX_PX} px (by design layer, else by tile). x, y are in "
                   "the full design PNG, so they can go straight into `--ignore` or `--region`. Differ is the share "
-                  "of the region's own differing cells.", "",
+                  "of the region's own differing cells. Pass a Layer id to `--node` to compare only that layer.", "",
                   "| # | x, y (px) | w x h (px) | CSS px at 2x | Differ | Layer |", "|---|---|---|---|---|---|"]
         for n, r in enumerate(cmp.regions[:COMPARE_REGIONS_MAX], 1):
             x, y = r.x + origin[0], r.y + origin[1]
             lines.append(f"| {n} | {x}, {y} | {r.w} x {r.h} | {x / RENDER_SCALE:g}, {y / RENDER_SCALE:g}, "
-                         f"{r.w / RENDER_SCALE:g} x {r.h / RENDER_SCALE:g} | {r.share:.0%} | {r.layer or '-'} |")
+                         f"{r.w / RENDER_SCALE:g} x {r.h / RENDER_SCALE:g} | {r.share:.0%} | {layer_cell(r)} |")
         if len(cmp.regions) > COMPARE_REGIONS_MAX:
             lines.append(f"\n{len(cmp.regions) - COMPARE_REGIONS_MAX} smaller regions not listed.")
         lines.append("")
     lines += ["Files: " + ", ".join(f"`{o.name}`" for o in outputs), ""]
     return "\n".join(lines)
+
+
+def layer_cell(r: Region) -> str:
+    return f"{r.layer} (`{r.layer_id}`)" if r.layer else "-"
 
 
 def design_frame(root: Path, design: str) -> Node | None:

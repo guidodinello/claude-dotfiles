@@ -37,7 +37,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 
 - Before saying a screen matches the design, open the diff image and list each boxed difference with its cause (spacing, size, color, font, missing or extra element, copy). Each row names the Figma layer it sits in, when the design is `<target>:<node>`. Boxes and the report table stop at 20 regions; red or green pixels outside any box are differences too. Read copy and layout from the side-by-side image: in the diff, both texts overlap. The mismatch % is not the verdict: 1% can be a wrong button color, and 10% can be a date that is meant to differ.
 - Never scale either image to make the sizes agree. When the report warns that sizes differ, fix the capture size, or align with `--crop X,Y,W,H` (screenshot pixels) and `--offset=DX,DY`.
-- To check one part of the screen, pass `--node <layer id>` (from the README layout or `nodes.json`; quote ids with `;`, such as `--node 'I12:34;56:78'`) or `--region X,Y,W,H` in design pixels. Both images are cut to that box; the report keeps full-design coordinates.
+- To check one part of the screen, pass `--node <layer id>` (from the report's Layer column, or `nodes.json`; quote ids with `;`, such as `--node 'I12:34;56:78'`) or `--region X,Y,W,H` in design pixels. Both images are cut to that box; the report keeps full-design coordinates.
 - Skip content that is meant to differ (dates, names, avatars) with `--ignore X,Y,W,H` in design pixels, and say in the report what was ignored and why.
 
 ## Decision Gates
