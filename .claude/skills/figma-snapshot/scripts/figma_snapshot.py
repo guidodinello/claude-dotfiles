@@ -1191,10 +1191,13 @@ COMPARE_THRESHOLD = 0.1
 COMPARE_CELL_PX = 16
 COMPARE_GAP_PX = 16
 COMPARE_REGIONS_MAX = 20
+COMPARE_REGION_MAX_PX = 512
+LAYER_ID = re.compile(r"I?\d+[:-]\d+(;\d+[:-]\d+)*")
 YIQ_MAX_DELTA = 35215
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
 DIFF_RED = (230, 30, 40)
+DIFF_GREEN = (0, 150, 70)
 AA_YELLOW = (250, 200, 0)
 IGNORED_BLUE = (205, 225, 250)
 BOX_MAGENTA = (200, 0, 200)
@@ -1322,11 +1325,11 @@ def parse_box(text: str, parts: int = 4) -> tuple[int, ...]:
     return values
 
 
-def crop(img: Image, box: tuple[int, ...]) -> Image:
+def crop(img: Image, box: tuple[int, ...], what: str = "--crop") -> Image:
     x0, y0, w, h = box
     w, h = min(w, img.width - x0), min(h, img.height - y0)
     if w <= 0 or h <= 0:
-        raise SnapshotError(f"--crop {box} is outside the {img.width}x{img.height} screenshot")
+        raise SnapshotError(f"{what} {box} is outside the {img.width}x{img.height} image")
     rgb = bytearray()
     for y in range(y0, y0 + h):
         rgb += img.rgb[(y * img.width + x0) * 3:(y * img.width + x0 + w) * 3]
@@ -1334,18 +1337,46 @@ def crop(img: Image, box: tuple[int, ...]) -> Image:
 
 
 @dataclass(slots=True)
+class Layer:
+    """A visible layer of the compared screen, boxed in comparison pixels and clipped by the frames that clip it.
+    `order` is the paint order: a layer paints over every layer with a lower one."""
+    id: str
+    path: str
+    order: int
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def holds(self, x: int, y: int, w: int = 0, h: int = 0) -> bool:
+        return self.x <= x and self.y <= y and x + max(w, 1) <= self.x + self.w and y + max(h, 1) <= self.y + self.h
+
+
+@dataclass(slots=True)
+class Region:
+    x: int
+    y: int
+    w: int
+    h: int
+    share: float
+    layer: str = ""
+    layer_id: str = ""
+
+
+@dataclass(slots=True)
 class Comparison:
     width: int
     height: int
     mask: bytearray  # per pixel: 0 same, 1 different, 2 anti-aliasing or sub-pixel shift, 3 ignored
-    regions: list[tuple[int, int, int, int, float]]
+    regions: list[Region]
     compared: int
     different: int
     aa: int
 
 
 def compare_images(design: Image, shot: Image, offset: tuple[int, int] = (0, 0), threshold: float = COMPARE_THRESHOLD,
-                   ignore: list[tuple[int, ...]] | None = None, aa: bool = True) -> Comparison:
+                   ignore: list[tuple[int, ...]] | None = None, aa: bool = True,
+                   layers: list[Layer] | None = None) -> Comparison:
     """Compare in the design's coordinates; the screenshot's pixel (x - dx, y - dy) sits at (x, y). The area is
     the union of both images, so a size difference counts as mismatch instead of being scaled away. With `aa`, a
     differing pixel counts as anti-aliasing or a one-pixel shift, not a difference, when each image's color is
@@ -1378,20 +1409,25 @@ def compare_images(design: Image, shot: Image, offset: tuple[int, int] = (0, 0),
             elif a != b and color_delta(a, b) > limit:
                 mask[i] = 2 if aa and near_match(shot, x - dx, sy, a) and near_match(design, x, y, b) else 1
     ignored = mask.count(3)
-    return Comparison(width, height, mask, diff_regions(mask, width, height), width * height - ignored,
+    return Comparison(width, height, mask, diff_regions(mask, width, height, layers), width * height - ignored,
                       mask.count(1), mask.count(2))
 
 
-def diff_regions(mask: bytearray, width: int, height: int) -> list[tuple[int, int, int, int, float]]:
-    """Differing pixels grouped into boxes: a grid of cells, joined when they touch (diagonals too). Each box
-    comes with the share of its pixels that differ. Largest first."""
-    cols, rows = math.ceil(width / COMPARE_CELL_PX), math.ceil(height / COMPARE_CELL_PX)
-    hot = set()
+def diff_regions(mask: bytearray, width: int, height: int,
+                 layers: list[Layer] | None = None) -> list[Region]:
+    """Differing pixels grouped into boxes: a grid of cells, joined when they touch (diagonals too). A group wider
+    or taller than COMPARE_REGION_MAX_PX is split, so one box never swallows the screen: each of its cells goes to
+    the design layer painted on top at that cell when it fits in that size, else to a square tile of that size.
+    Each box comes with the share of its own cells' pixels that differ, and the layer on top holding it. Largest
+    first."""
+    cell = COMPARE_CELL_PX
+    counts: dict[tuple[int, int], int] = {}
     for i, v in enumerate(mask):
         if v == 1:
-            hot.add(((i % width) // COMPARE_CELL_PX, (i // width) // COMPARE_CELL_PX))
-    regions, seen = [], set()
-    for start in sorted(hot, key=lambda c: (c[1], c[0])):
+            key = ((i % width) // cell, (i // width) // cell)
+            counts[key] = counts.get(key, 0) + 1
+    groups, seen = [], set()
+    for start in sorted(counts, key=lambda c: (c[1], c[0])):
         if start in seen:
             continue
         stack, cells = [start], []
@@ -1401,16 +1437,99 @@ def diff_regions(mask: bytearray, width: int, height: int) -> list[tuple[int, in
             cells.append((cx, cy))
             for nx in (cx - 1, cx, cx + 1):
                 for ny in (cy - 1, cy, cy + 1):
-                    if (nx, ny) in hot and (nx, ny) not in seen and 0 <= nx < cols and 0 <= ny < rows:
+                    if (nx, ny) in counts and (nx, ny) not in seen:
                         seen.add((nx, ny))
                         stack.append((nx, ny))
-        x0 = min(c[0] for c in cells) * COMPARE_CELL_PX
-        y0 = min(c[1] for c in cells) * COMPARE_CELL_PX
-        x1 = min((max(c[0] for c in cells) + 1) * COMPARE_CELL_PX, width)
-        y1 = min((max(c[1] for c in cells) + 1) * COMPARE_CELL_PX, height)
-        diff = sum(mask[y * width + x0:y * width + x1].count(1) for y in range(y0, y1))
-        regions.append((x0, y0, x1 - x0, y1 - y0, diff / ((x1 - x0) * (y1 - y0))))
-    return sorted(regions, key=lambda r: r[2] * r[3], reverse=True)
+        groups += split_cells(cells, layers or [])
+    regions = []
+    for cells, owner in groups:
+        x0, y0 = min(c[0] for c in cells) * cell, min(c[1] for c in cells) * cell
+        x1 = min((max(c[0] for c in cells) + 1) * cell, width)
+        y1 = min((max(c[1] for c in cells) + 1) * cell, height)
+        area = sum((min((cx + 1) * cell, width) - cx * cell) * (min((cy + 1) * cell, height) - cy * cell)
+                   for cx, cy in cells)
+        layer = owner or (deepest_layer(layers, *tight_box(mask, width, height, cells)) if layers else None)
+        regions.append(Region(x0, y0, x1 - x0, y1 - y0, sum(counts[c] for c in cells) / area,
+                              layer.path if layer else "", layer.id if layer else ""))
+    return sorted(regions, key=lambda r: r.w * r.h, reverse=True)
+
+
+def tight_box(mask: bytearray, width: int, height: int, cells: list[tuple[int, int]]) -> tuple[int, int, int, int]:
+    """The box of the differing pixels themselves, for naming: the cell box overhangs the layer that holds them."""
+    cell = COMPARE_CELL_PX
+    x0 = y0 = max(width, height)
+    x1 = y1 = -1
+    for cx, cy in cells:
+        for y in range(cy * cell, min((cy + 1) * cell, height)):
+            row = mask[y * width + cx * cell:y * width + min((cx + 1) * cell, width)]
+            if 1 in row:
+                x0, x1 = min(x0, cx * cell + row.index(1)), max(x1, cx * cell + len(row) - 1 - row[::-1].index(1))
+                y0, y1 = min(y0, y), max(y1, y)
+    return x0, y0, x1 - x0 + 1, y1 - y0 + 1
+
+
+def split_cells(cells: list[tuple[int, int]], layers: list[Layer]) -> list[tuple[list[tuple[int, int]], Layer | None]]:
+    cell, limit = COMPARE_CELL_PX, COMPARE_REGION_MAX_PX
+    xs, ys = [c[0] for c in cells], [c[1] for c in cells]
+    if (max(xs) - min(xs) + 1) * cell <= limit and (max(ys) - min(ys) + 1) * cell <= limit:
+        return [(cells, None)]
+    span = Layer("", "", 0, min(xs) * cell, min(ys) * cell, (max(xs) + 1) * cell, (max(ys) + 1) * cell)
+    span.w, span.h = span.w - span.x, span.h - span.y
+    near = [la for la in layers
+            if la.x < span.x + span.w and span.x < la.x + la.w and la.y < span.y + span.h and span.y < la.y + la.h]
+    parts: dict[tuple, tuple[list[tuple[int, int]], Layer | None]] = {}
+    for cx, cy in cells:
+        px, py = cx * cell + cell // 2, cy * cell + cell // 2
+        top = deepest_layer(near, px, py)
+        owner = top if top and top.w <= limit and top.h <= limit else None
+        key = ("layer", owner.id) if owner else ("tile", px // limit, py // limit)
+        parts.setdefault(key, ([], owner))[0].append((cx, cy))
+    return list(parts.values())
+
+
+def deepest_layer(layers: list[Layer], x: int, y: int, w: int = 0, h: int = 0) -> Layer | None:
+    """The layer painted on top among those holding the box: the deepest one, never one hidden behind a later
+    sibling such as a drawer over the page."""
+    held = [la for la in layers if la.holds(x, y, w, h)]
+    return max(held, key=lambda la: la.order) if held else None
+
+
+def screen_layers(frame: Node, origin: tuple[int, int] = (0, 0), keep_full: bool = False) -> list[Layer]:
+    """The screen's visible layers in its PNG's pixels, shifted by -origin, in paint order. Layers as big as the
+    screen (an overlay, a background) are left out, except the screen itself, so they never name or own a
+    region."""
+    fb = box(frame)
+    fw, fh = round(fb["width"] * RENDER_SCALE), round(fb["height"] * RENDER_SCALE)
+    layers: list[Layer] = []
+
+    def walk(n: Node, path: list[str], depth: int, clip: tuple[int, int, int, int]) -> None:
+        if n.get("visible", True) is False:
+            return
+        b = box(n)
+        x, y = round((b["x"] - fb["x"]) * RENDER_SCALE), round((b["y"] - fb["y"]) * RENDER_SCALE)
+        x1, y1 = x + round(b["width"] * RENDER_SCALE), y + round(b["height"] * RENDER_SCALE)
+        x, y, x1, y1 = max(x, clip[0]), max(y, clip[1]), min(x1, clip[2]), min(y1, clip[3])
+        if x1 <= x or y1 <= y:
+            return
+        here = path + [clean(n.get("name", ""), 40).replace("|", "/")] if depth else []
+        if depth == 0 or keep_full or not (x <= 0 and y <= 0 and x1 >= fw and y1 >= fh):
+            name = " / ".join(here[-3:]) or clean(frame.get("name", ""), 40).replace("|", "/")
+            layers.append(Layer(n["id"], name, len(layers), x - origin[0], y - origin[1], x1 - x, y1 - y))
+        inner = (x, y, x1, y1) if n.get("clipsContent") else clip
+        for c in n.get("children", []):
+            walk(c, here, depth + 1, inner)
+    walk(frame, [], 0, (0, 0, fw, fh))
+    return layers
+
+
+def find_node(root: Node, node_id: str) -> Node | None:
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.get("id") == node_id:
+            return n
+        stack.extend(n.get("children", []))
+    return None
 
 
 def side_by_side(design: Image, shot: Image) -> Image:
@@ -1438,19 +1557,29 @@ def overlay(design: Image, shot: Image, cmp: Comparison, offset: tuple[int, int]
     return Image(cmp.width, cmp.height, rgb)
 
 
-def diff_image(design: Image, cmp: Comparison) -> Image:
-    """The design faded to light gray, differing pixels red, anti-aliasing yellow, ignored areas blue, and each
-    differing region boxed in magenta."""
+def diff_image(design: Image, shot: Image, cmp: Comparison, offset: tuple[int, int] = (0, 0)) -> Image:
+    """The design faded to light gray; a differing pixel red where the design is darker there (its content is
+    missing or moved in the screenshot) and green where the screenshot is darker (extra or moved content);
+    anti-aliasing yellow, ignored areas blue, and the largest differing regions boxed in magenta."""
     rgb = bytearray(cmp.width * cmp.height * 3)
-    marks = {1: bytes(DIFF_RED), 2: bytes(AA_YELLOW), 3: bytes(IGNORED_BLUE)}
+    marks = {2: bytes(AA_YELLOW), 3: bytes(IGNORED_BLUE)}
+
+    def luma(c: tuple[int, int, int] | None) -> int:
+        return 255 if c is None else (c[0] * 299 + c[1] * 587 + c[2] * 114) // 1000
     for i, v in enumerate(cmp.mask):
+        if v == 1:
+            x, y = i % cmp.width, i // cmp.width
+            darker = luma(design.at(x, y)) <= luma(shot.at(x - offset[0], y - offset[1]))
+            rgb[i * 3:i * 3 + 3] = bytes(DIFF_RED if darker else DIFF_GREEN)
+            continue
         if v:
             rgb[i * 3:i * 3 + 3] = marks[v]
             continue
         c = design.at(i % cmp.width, i // cmp.width) or (255, 255, 255)
         light = 255 - (255 - (c[0] * 299 + c[1] * 587 + c[2] * 114) // 1000) * 3 // 10
         rgb[i * 3:i * 3 + 3] = bytes((light, light, light))
-    for x0, y0, w, h, _ in cmp.regions[:COMPARE_REGIONS_MAX]:
+    for r in cmp.regions[:COMPARE_REGIONS_MAX]:
+        x0, y0, w, h = r.x, r.y, r.w, r.h
         for x in range(x0, x0 + w):
             for y in (y0, min(y0 + 1, cmp.height - 1), y0 + h - 1, max(y0 + h - 2, 0)):
                 rgb[(y * cmp.width + x) * 3:(y * cmp.width + x) * 3 + 3] = bytes(BOX_MAGENTA)
@@ -1480,7 +1609,7 @@ def resolve_design(root: Path, design: str) -> Path:
 
 
 def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Image, cmp: Comparison,
-                   threshold: float, outputs: list[Path], notes: list[str]) -> str:
+                   threshold: float, outputs: list[Path], notes: list[str], origin: tuple[int, int] = (0, 0)) -> str:
     share = cmp.different / cmp.compared if cmp.compared else 0
     lines = ["# Design comparison", "",
              f"- Design: `{design_path}` ({design.width}x{design.height})",
@@ -1490,15 +1619,22 @@ def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Imag
              f"- **Mismatch: {share:.2%}** of {cmp.compared} compared pixels ({cmp.different} differ), "
              f"in {len(cmp.regions)} regions", "",
              "Mismatch % is not the verdict. Open the diff image and name what differs in each box "
-             "(spacing, color, font, missing or extra element, copy) before saying the screen matches.", ""]
+             "(spacing, color, font, missing or extra element, copy) before saying the screen matches. "
+             "In the diff, red is darker in the design (content missing or moved in the screenshot) and green is "
+             "darker in the screenshot (extra or moved content). Read copy and layout from the side-by-side image.",
+             ""]
     if design.width != shot.width or design.height != shot.height:
         lines += ["**Sizes differ.** Nothing was scaled: the area outside the smaller image counts as mismatch. "
                   "Capture at the Figma frame size x2, or align with `--crop` and `--offset`.", ""]
     if cmp.regions:
-        lines += ["| # | x, y (px) | w x h (px) | CSS px at 2x | Differ |", "|---|---|---|---|---|"]
-        for n, (x, y, w, h, part) in enumerate(cmp.regions[:COMPARE_REGIONS_MAX], 1):
-            lines.append(f"| {n} | {x}, {y} | {w} x {h} | {x / RENDER_SCALE:g}, {y / RENDER_SCALE:g}, "
-                         f"{w / RENDER_SCALE:g} x {h / RENDER_SCALE:g} | {part:.0%} |")
+        lines += [f"Regions are split at {COMPARE_REGION_MAX_PX} px (by design layer, else by tile). x, y are in "
+                  "the full design PNG, so they can go straight into `--ignore` or `--region`. Differ is the share "
+                  "of the region's own differing cells. Pass a Layer id to `--node` to compare only that layer.", "",
+                  "| # | x, y (px) | w x h (px) | CSS px at 2x | Differ | Layer |", "|---|---|---|---|---|---|"]
+        for n, r in enumerate(cmp.regions[:COMPARE_REGIONS_MAX], 1):
+            x, y = r.x + origin[0], r.y + origin[1]
+            lines.append(f"| {n} | {x}, {y} | {r.w} x {r.h} | {x / RENDER_SCALE:g}, {y / RENDER_SCALE:g}, "
+                         f"{r.w / RENDER_SCALE:g} x {r.h / RENDER_SCALE:g} | {r.share:.0%} | {layer_cell(r)} |")
         if len(cmp.regions) > COMPARE_REGIONS_MAX:
             lines.append(f"\n{len(cmp.regions) - COMPARE_REGIONS_MAX} smaller regions not listed.")
         lines.append("")
@@ -1506,34 +1642,101 @@ def compare_report(design_path: Path, shot_path: Path, design: Image, shot: Imag
     return "\n".join(lines)
 
 
+def layer_cell(r: Region) -> str:
+    return f"{r.layer} (`{r.layer_id}`)" if r.layer else "-"
+
+
+def design_frame(root: Path, design: str) -> Node | None:
+    """The screen's node from the target's nodes.json, when the design was named as `<target>:<node id>`."""
+    if design.lower().endswith(".png"):
+        return None
+    target, _, node = design.partition(":")
+    try:
+        raw = load_json(root / target / "nodes.json", None) or {}
+        for entry in (raw.get("nodes") or {}).values():
+            if entry and (found := find_node(entry["document"], node.replace("-", ":"))):
+                return found
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def cut_region(design: Image, shot: Image, offset: tuple[int, int],
+               region: tuple[int, ...]) -> tuple[Image, Image, tuple[int, int]]:
+    """The same design-pixel box from both images. The screenshot's part is found through the offset, and the
+    offset that is left over keeps the two aligned when the box reaches past the screenshot's edge."""
+    part = crop(design, region, "--region")
+    sx, sy = region[0] - offset[0], region[1] - offset[1]
+    x0, y0 = max(sx, 0), max(sy, 0)
+    x1, y1 = min(sx + part.width, shot.width), min(sy + part.height, shot.height)
+    if x1 <= x0 or y1 <= y0:
+        raise SnapshotError(f"--region {region} is outside the {shot.width}x{shot.height} screenshot")
+    return part, crop(shot, (x0, y0, x1 - x0, y1 - y0)), (x0 - sx, y0 - sy)
+
+
+def node_region(frame: Node | None, layers_ok: bool, node_arg: str, design: Image) -> tuple[tuple[int, ...], str]:
+    if not LAYER_ID.fullmatch(node_arg):
+        raise SnapshotError(f"expected a layer id such as 12:34 or I12:34;56:78, got {node_arg!r}")
+    if frame is None or not layers_ok:
+        raise SnapshotError("--node needs the design as <target>:<screen node id>, with its nodes.json and an "
+                            "up-to-date PNG in the snapshot")
+    nid = node_arg.replace("-", ":")
+    layer = next((la for la in screen_layers(frame, keep_full=True) if la.id == nid), None)
+    if layer is None:
+        raise SnapshotError(f"{node_arg} is not a visible layer of {frame.get('id')}")
+    x0, y0 = max(layer.x, 0), max(layer.y, 0)
+    return (x0, y0, min(layer.x + layer.w, design.width) - x0, min(layer.y + layer.h, design.height) - y0), layer.path
+
+
 def cmd_compare(root: Path, shot_arg: str, design_arg: str, out: str | None, threshold: float,
-                ignore: list[str], crop_arg: str | None, offset_arg: str | None, aa: bool) -> int:
+                ignore: list[str], crop_arg: str | None, offset_arg: str | None, aa: bool,
+                region_arg: str | None = None, node_arg: str | None = None) -> int:
     """Offline. Exit 10 when some region differs, 0 when none does beyond anti-aliasing and 1px shifts
     (`aa` off, the --strict flag, counts those too)."""
+    if region_arg and node_arg:
+        raise SnapshotError("use --region or --node, not both")
     shot_path, design_path = Path(shot_arg), resolve_design(root, design_arg)
     design, shot = read_png(design_path), read_png(shot_path)
+    frame = design_frame(root, design_arg)
+    layers_ok = frame is not None and (design.width, design.height) == (
+        round(box(frame)["width"] * RENDER_SCALE), round(box(frame)["height"] * RENDER_SCALE))
     notes = []
+    if frame is not None and not layers_ok:
+        notes.append("No layer names: the design PNG is not the screen at 2x; pull it again")
     if crop_arg:
         shot = crop(shot, parse_box(crop_arg))
         notes.append(f"Screenshot cropped to {crop_arg} (x, y, w, h)")
     offset = parse_box(offset_arg, 2) if offset_arg else (0, 0)
     if offset_arg:
         notes.append(f"Screenshot shifted by {offset_arg} (dx, dy)")
+    region, suffix = None, ""
+    if node_arg:
+        region, path = node_region(frame, layers_ok, node_arg, design)
+        notes.append(f"Compared only layer {path} (`{node_arg}`), design px {','.join(map(str, region))}")
+        suffix = ".node-" + re.sub(r"[^0-9A-Za-z]+", "-", node_arg)
+    elif region_arg:
+        region = parse_box(region_arg)
+        notes.append(f"Compared only the region {region_arg} (x, y, w, h, design px)")
+        suffix = ".region-" + region_arg.replace(",", "-")
     if min(offset) < 0:
         notes.append(f"The screenshot's first {max(-offset[0], 0)} columns and {max(-offset[1], 0)} rows fall "
                      "outside the design and are not compared")
-    boxes = [parse_box(b) for b in ignore]
+    if region:
+        design, shot, offset = cut_region(design, shot, offset, region)
+    origin = (region[0], region[1]) if region else (0, 0)
+    boxes = [(b[0] - origin[0], b[1] - origin[1], b[2], b[3]) for b in map(parse_box, ignore)]
     notes += [f"Ignored {b} (x, y, w, h, design px)" for b in ignore]
-    cmp = compare_images(design, shot, offset, threshold, boxes, aa)
+    layers = screen_layers(frame, origin) if frame is not None and layers_ok else None
+    cmp = compare_images(design, shot, offset, threshold, boxes, aa, layers)
     out_dir = Path(out) if out else shot_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = shot_path.stem
+    stem = shot_path.stem + suffix
     outputs = [out_dir / f"{stem}.compare-{kind}.png" for kind in ("side", "overlay", "diff")]
     write_png(outputs[0], side_by_side(design, shot))
     write_png(outputs[1], overlay(design, shot, cmp, offset))
-    write_png(outputs[2], diff_image(design, cmp))
+    write_png(outputs[2], diff_image(design, shot, cmp, offset))
     report = out_dir / f"{stem}.compare.md"
-    report.write_text(compare_report(design_path, shot_path, design, shot, cmp, threshold, outputs, notes))
+    report.write_text(compare_report(design_path, shot_path, design, shot, cmp, threshold, outputs, notes, origin))
     share = cmp.different / cmp.compared if cmp.compared else 0
     sizes = "" if (design.width, design.height) == (shot.width, shot.height) else \
         f"; WARNING sizes differ: design {design.width}x{design.height}, screenshot {shot.width}x{shot.height}"
@@ -1979,6 +2182,9 @@ def main() -> None:
     cp.add_argument("--crop", metavar="X,Y,W,H", help="crop the screenshot first")
     cp.add_argument("--offset", metavar="DX,DY", help="shift the screenshot by DX,DY design pixels")
     cp.add_argument("--strict", action="store_true", help="count anti-aliasing and 1px shifts as differences")
+    part = cp.add_mutually_exclusive_group()
+    part.add_argument("--region", metavar="X,Y,W,H", help="compare only this box of the design, in design pixels")
+    part.add_argument("--node", metavar="ID", help="compare only this layer of the screen (from nodes.json)")
     co = sub.add_parser("comments", help="fetch the file's comments (Tier 2) into the READMEs and COMMENTS.md")
     co.add_argument("target", nargs="?")
     p = sub.add_parser("pull")
@@ -2008,7 +2214,7 @@ def main() -> None:
             sys.exit(cmd_mcp(ledger, args.tool, args.file_key, args.node, args.refused, args.retry_after))
         if args.cmd == "compare":
             sys.exit(cmd_compare(root, args.screenshot, args.design, args.out, args.threshold, args.ignore,
-                                 args.crop, args.offset, not args.strict))
+                                 args.crop, args.offset, not args.strict, args.region, args.node))
         cfg = load_config(root)
         if args.cmd == "drift":
             sys.exit(cmd_drift(root, select_targets(cfg, args.target), args.ref))

@@ -118,12 +118,16 @@ Regenerating the READMEs after a skill update costs no Tier 1 call: `pull --forc
 
 ## Compare
 
-`compare` reads both PNGs with a small stdlib PNG reader (8-bit gray, RGB or RGBA, not interlaced: what Figma exports and browsers screenshot). A 750×1560 screen decodes in about 0.2 s, and a full comparison takes 2 to 6 s, so no Pillow or Node dependency is needed. Transparency is flattened onto white.
+`compare` reads both PNGs with a small stdlib PNG reader (8-bit gray, RGB or RGBA, not interlaced: what Figma exports and browsers screenshot). A 750×1560 screen decodes in about 0.2 s, and a full comparison takes 2 to 6 s (about 13 s for a 2880×2048 desktop screen that differs in many places), so no Pillow or Node dependency is needed. Transparency is flattened onto white.
 
 - Pixels match when their YIQ color distance (the measure pixelmatch uses, 0 to 1) is at most `--threshold` (default 0.1).
 - A differing pixel counts as anti-aliasing or a one-pixel shift, not a difference, when each image's color appears among the other image's 8 neighbours of that pixel. `--strict` turns that off.
 - The compared area is the union of both images (after `--crop`, then `--offset`). Pixels that only one image covers count as different, so a size difference shows up instead of being scaled away.
-- Differing pixels are grouped on a 16 px grid into regions (touching cells join), each listed with its box in image pixels and CSS pixels (÷ 2) and the share of its pixels that differ. Largest first, up to 20.
+- Differing pixels are grouped on a 16 px grid into regions (touching cells join), each listed with its box in image pixels and CSS pixels (÷ 2) and the share of its own cells' pixels that differ. Largest first, up to 20.
+- A region wider or taller than 512 px (256 CSS px) is split, so one box never covers the screen: each cell goes to the layer painted on top there when that layer fits in 512 px, else to a 512 px tile.
+- Layer names come from `nodes.json` when the design is `<target>:<node>` and its PNG is the screen at 2x. A region is named by the layer painted on top that holds it, never one behind a later sibling (a drawer over the page). Frames that clip their content cut their children's boxes. Layers as big as the screen (an overlay scrim, a background) never name a region.
+- `--region` and `--node` apply after `--crop` and `--offset`: the box is cut from the design, and from the screenshot through the offset. Outputs get a `.region-X-Y-W-H` or `.node-<id>` suffix, so the full-screen files stay.
+- The diff paints a differing pixel red when the design is darker there (its content is missing or moved in the screenshot) and green when the screenshot is darker (extra or moved content), like pixelmatch's `diffColorAlt`.
 - Files: `<shot>.compare-side.png`, `<shot>.compare-overlay.png`, `<shot>.compare-diff.png`, `<shot>.compare.md`.
 - A negative offset needs the `=` form, `--offset=-5,-3`, so argparse doesn't read it as an option. The screenshot's first 5 columns and 3 rows then fall outside the design and are not compared; the report says so.
 

@@ -90,7 +90,7 @@ class CompareTest(unittest.TestCase):
     def test_a_changed_block_is_one_boxed_region(self):
         cmp = fs.compare_images(image(64, 64), paint(image(64, 64), 20, 20, 8, 8, RED))
         self.assertEqual(cmp.different, 64)
-        self.assertEqual([r[:4] for r in cmp.regions], [(16, 16, 16, 16)])
+        self.assertEqual([(r.x, r.y, r.w, r.h) for r in cmp.regions], [(16, 16, 16, 16)])
 
     def test_a_one_pixel_shift_counts_as_anti_aliasing_unless_strict(self):
         design = paint(image(32, 32), 10, 0, 4, 32, BLACK)
@@ -118,6 +118,97 @@ class CompareTest(unittest.TestCase):
         shot = paint(image(45, 43), 15, 13, 10, 10, BLACK)
         cmp = fs.compare_images(design, shot, offset=(-5, -3))
         self.assertEqual((cmp.width, cmp.height, cmp.regions), (40, 40, []))
+
+
+def node(nid: str, name: str, x: float, y: float, w: float, h: float, children: list | None = None, **extra) -> dict:
+    return {"id": nid, "name": name, "type": "FRAME", "absoluteBoundingBox": {"x": x, "y": y, "width": w, "height": h},
+            "children": children or [], **extra}
+
+
+# A 100x100 screen at (1000, 2000): its PNG is 200x200. A full-screen overlay with no children, a 50-wide panel on
+# the right holding a card, and a hidden layer that must never name anything.
+SCREEN = node("1:2", "Home", 1000, 2000, 100, 100, [
+    node("1:3", "Overlay", 1000, 2000, 100, 100),
+    node("1:4", "Panel", 1050, 2000, 50, 100, [node("I1:5;7:8", "Card", 1055, 2005, 30, 30)]),
+    node("1:9", "Hidden", 1000, 2000, 10, 10, visible=False),
+])
+
+
+class RegionTest(unittest.TestCase):
+    def setUp(self):
+        self.limit = fs.COMPARE_REGION_MAX_PX
+        fs.COMPARE_REGION_MAX_PX = 64
+
+    def tearDown(self):
+        fs.COMPARE_REGION_MAX_PX = self.limit
+
+    def test_a_sparse_ring_is_split_into_tiles_not_one_screen_sized_box(self):
+        shot = image(200, 200)
+        for box in ((0, 0, 200, 2), (0, 198, 200, 2), (0, 0, 2, 200), (198, 0, 2, 200)):
+            paint(shot, *box, BLACK)
+        regions = fs.compare_images(image(200, 200), shot).regions
+        self.assertEqual(len(regions), 12)
+        self.assertTrue(all(r.w <= 64 and r.h <= 64 for r in regions))
+
+    def test_differ_counts_only_the_regions_own_cells(self):
+        shot = paint(paint(image(200, 200), 0, 0, 200, 2, BLACK), 0, 0, 2, 200, BLACK)
+        for r in fs.compare_images(image(200, 200), shot).regions:
+            self.assertLessEqual(r.share, 0.25)
+
+    def test_layers_name_regions_and_screen_sized_layers_never_do(self):
+        layers = fs.screen_layers(SCREEN)
+        self.assertNotIn("1:3", [la.id for la in layers])
+        self.assertNotIn("1:9", [la.id for la in layers])
+        shot = paint(paint(image(200, 200), 114, 14, 8, 8, BLACK), 40, 150, 100, 4, BLACK)
+        names = {(r.x, r.y): r.layer for r in fs.compare_images(image(200, 200), shot, layers=layers).regions}
+        self.assertEqual(names[(112, 0)], "Panel / Card")
+        self.assertEqual(names[(32, 144)], "Home")
+
+    def test_a_large_region_is_split_by_the_layers_that_fit(self):
+        shot = paint(image(200, 200), 0, 40, 200, 4, BLACK)
+        regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(SCREEN)).regions
+        card = [r for r in regions if r.layer == "Panel / Card"]
+        self.assertEqual([(r.x, r.w) for r in card], [(112, 64)])
+        self.assertTrue(all(r.w <= 64 for r in regions))
+
+    def test_a_layer_painted_on_top_names_the_region_not_the_one_behind_it(self):
+        screen = node("1:2", "Home", 0, 0, 100, 100, [
+            node("2:1", "Page", 0, 0, 100, 90, [node("2:2", "Row", 50, 10, 40, 10, [node("2:3", "Cell", 55, 10, 10, 10)])]),
+            node("3:1", "Drawer", 50, 0, 50, 100),
+        ])
+        shot = paint(image(200, 200), 114, 24, 8, 8, BLACK)
+        regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions
+        self.assertEqual([r.layer for r in regions], ["Drawer"])
+
+    def test_a_split_never_hands_cells_to_a_layer_behind_another(self):
+        screen = node("1:2", "Home", 0, 0, 100, 100, [
+            node("2:1", "Page", 0, 0, 100, 100, [node("2:2", "Cell", 60, 10, 20, 20)]),
+            node("3:1", "Drawer", 50, 0, 50, 100),
+        ])
+        shot = paint(image(200, 200), 0, 40, 200, 4, BLACK)
+        regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions
+        self.assertNotIn("Page / Cell", [r.layer for r in regions])
+
+    def test_a_layer_exactly_at_the_limit_never_gives_a_wider_box(self):
+        screen = node("1:2", "Home", 0, 0, 100, 100, [node("2:1", "Row", 4, 0, 32, 8)])
+        shot = paint(image(200, 200), 0, 4, 200, 4, BLACK)
+        regions = fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions
+        self.assertTrue(all(r.w <= 64 for r in regions), [(r.x, r.w) for r in regions])
+
+    def test_a_clipping_frame_cuts_its_childrens_boxes(self):
+        screen = node("1:2", "Home", 0, 0, 100, 100, [
+            node("2:1", "Scroll", 0, 0, 100, 50, [node("2:2", "Body", 0, 0, 100, 100)], clipsContent=True),
+        ])
+        shot = paint(paint(image(200, 200), 20, 20, 8, 8, BLACK), 20, 150, 8, 8, BLACK)
+        names = {r.y: r.layer for r in fs.compare_images(image(200, 200), shot, layers=fs.screen_layers(screen)).regions}
+        self.assertEqual(names, {16: "Scroll / Body", 144: "Home"})
+
+
+class DiffImageTest(unittest.TestCase):
+    def test_red_marks_design_content_and_green_marks_screenshot_content(self):
+        design, shot = paint(image(32, 32), 0, 0, 4, 4, BLACK), paint(image(32, 32), 20, 20, 4, 4, BLACK)
+        out = fs.diff_image(design, shot, fs.compare_images(design, shot))
+        self.assertEqual((out.at(2, 2), out.at(21, 21)), (fs.DIFF_RED, fs.DIFF_GREEN))
 
 
 class CommandTest(unittest.TestCase):
@@ -149,7 +240,7 @@ class CommandTest(unittest.TestCase):
         fs.write_png(self.shot, paint(image(32, 32), 0, 0, 8, 8, RED))
         self.assertEqual(self.run_compare(), fs.EXIT_CHANGED)
         report = (self.root / "shot.compare.md").read_text()
-        self.assertIn("| 1 | 0, 0 | 16 x 16 | 0, 0, 8 x 8 | 25% |", report)
+        self.assertIn("| 1 | 0, 0 | 16 x 16 | 0, 0, 8 x 8 | 25% | - |", report)
         self.assertIn("Mismatch % is not the verdict", report)
 
     def test_size_warning_and_crop(self):
@@ -186,6 +277,49 @@ class CommandTest(unittest.TestCase):
         fs.write_png(self.shot, image(32, 32))
         self.run_compare(offset_arg="-5,-3")
         self.assertIn("first 5 columns and 3 rows fall outside", (self.root / "shot.compare.md").read_text())
+
+    def test_region_reports_full_design_coordinates_in_its_own_files(self):
+        fs.write_png(self.shot, paint(image(32, 32), 20, 20, 4, 4, RED))
+        self.assertEqual(self.run_compare(region_arg="16,16,16,16"), fs.EXIT_CHANGED)
+        report = (self.root / "shot.region-16-16-16-16.compare.md").read_text()
+        self.assertIn("| 1 | 16, 16 | 16 x 16 |", report)
+        self.assertEqual(fs.read_png(self.root / "shot.region-16-16-16-16.compare-diff.png").width, 16)
+        self.assertFalse((self.root / "shot.compare.md").exists())
+
+    def test_region_finds_the_screenshot_part_through_the_offset(self):
+        fs.write_png(self.root / "t" / "g" / "01-home.png", paint(image(32, 32), 20, 20, 4, 4, BLACK))
+        fs.write_png(self.shot, paint(image(40, 40), 25, 23, 4, 4, BLACK))
+        self.assertEqual(self.run_compare(region_arg="16,16,16,16", offset_arg="-5,-3"), 0)
+        self.assertEqual(self.run_compare(region_arg="16,16,16,16"), fs.EXIT_CHANGED)
+
+    def test_region_keeps_the_negative_offset_note(self):
+        fs.write_png(self.shot, image(40, 40))
+        self.run_compare(region_arg="16,16,16,16", offset_arg="-5,-3")
+        report = (self.root / "shot.region-16-16-16-16.compare.md").read_text()
+        self.assertIn("first 5 columns and 3 rows fall outside", report)
+
+    def test_a_broken_nodes_json_only_drops_the_layer_names(self):
+        fs.write_png(self.shot, image(32, 32))
+        (self.root / "t" / "nodes.json").write_text('{"nodes": {"1:2": {"docu')
+        self.assertEqual(self.run_compare(), 0)
+        (self.root / "t" / "nodes.json").write_text('{"nodes": {"1:2": {}}}')
+        self.assertEqual(self.run_compare(), 0)
+
+    def test_node_compares_only_that_layer_and_names_it(self):
+        frame = node("1:2", "Home", 0, 0, 16, 16, [node("I1:5;7:8", "Card", 8, 8, 8, 8)])
+        (self.root / "t" / "nodes.json").write_text(json.dumps({"nodes": {"1:2": {"document": frame}}}))
+        fs.write_png(self.shot, paint(paint(image(32, 32), 20, 20, 4, 4, RED), 0, 0, 4, 4, RED))
+        self.assertEqual(self.run_compare(node_arg="I1:5;7:8"), fs.EXIT_CHANGED)
+        report = (self.root / "shot.node-I1-5-7-8.compare.md").read_text()
+        self.assertIn("Compared only layer Card", report)
+        self.assertIn("| 1 | 16, 16 | 16 x 16 | 8, 8, 8 x 8 | 6% | Card (`I1:5;7:8`) |", report)
+        with self.assertRaisesRegex(fs.SnapshotError, "not a visible layer"):
+            self.run_compare(node_arg="9:9")
+
+    def test_node_needs_the_screens_layers(self):
+        fs.write_png(self.shot, image(32, 32))
+        with self.assertRaisesRegex(fs.SnapshotError, "--node needs"):
+            self.run_compare(node_arg="1:2")
 
 
 if __name__ == "__main__":
