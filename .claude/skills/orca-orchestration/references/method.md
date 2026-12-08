@@ -1,6 +1,6 @@
 # Orchestration method
 
-Placeholders in `<angle brackets>` come from the project profile (`README.md` in the docs folder) or the run. `$S` below means the scripts dir, invoked as the skill's Helper scripts section says: `python3 -I <home>/.claude/skills/orca-orchestration/scripts/<script>`.
+Placeholders in `<angle brackets>` come from the project profile (`README.md` in the docs folder) or the run. `$S` below means the scripts dir, invoked as the skill's Helper scripts section says: `<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/<script>`.
 
 ## 0. Kickoff contract
 
@@ -41,8 +41,8 @@ Orchestrate the implementation of <story id> subtasks with the orca CLI.
   Without `--path-format=absolute`, `rev-parse --git-common-dir` can return a relative `.git` that resolves against your cwd and lands in the wrong repo.
 - **Permission rules** in the orchestrator's settings (`.claude/settings.local.json` of the session cwd), or the auto-mode classifier blocks plan approvals and watchers ("Create Unsafe Agents"):
   - `Bash(orca terminal send:*)`: approvals and answers.
-  - `Bash(python3 -I <home>/.claude/skills/orca-orchestration/scripts/*)`: the watchers, literally the invocation you will use.
-  - `Bash(python3 -I <home>/.claude/skills/babysit-prs/scripts/watch.py *)`: the PR and agent watcher, a different skill directory, so the rule above does not cover it.
+  - `Bash(<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/*)`: the watchers, literally the invocation you will use.
+  - `Bash(<home>/.claude/scripts/py -I <home>/.claude/skills/babysit-prs/scripts/watch.py *)`: the PR and agent watcher, a different skill directory, so the rule above does not cover it.
   - `Bash(gh pr merge:*)`: only if integration merges should run unattended.
 - **Unregistered repo.** `orca repo add --path <repo>` first. Its first Claude session shows a folder-trust prompt: answer Down then Enter (`--text $'\x1b[B'`, then a bare Enter).
 - `git fetch` every repo before branching anything.
@@ -110,10 +110,10 @@ When the profile enables it, a new screen or sizeable UI change (not copy, spaci
 ## 5. Launch one worker
 
 ```bash
-python3 -I <home>/.claude/skills/orca-orchestration/scripts/wlaunch.py create --repo id:<repoId> \
+<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/wlaunch.py create --repo id:<repoId> \
   --name <worktree-name> --base origin/<integration-or-base> --branch <branch> --comment "<task id> planning"
-python3 -I <run-dir>/make-brief.py <run-dir> <task-key>
-python3 -I <home>/.claude/skills/orca-orchestration/scripts/wlaunch.py start <worktree> --title <task-id>-claude
+<home>/.claude/scripts/py -I <run-dir>/make-brief.py <run-dir> <task-key>
+<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/wlaunch.py start <worktree> --title <task-id>-claude
 ```
 
 `create` prints `{worktree, branch}`, `start` prints `{worktree, handle}`: record both in the run's `ids.json`. `start` fails if `.task-brief.md` is missing, sends the prompt only once the terminal preview shows "plan mode on", presses Enter once if the command is still typed at the shell prompt (slow nvm hook), and otherwise fails with the terminal left open.

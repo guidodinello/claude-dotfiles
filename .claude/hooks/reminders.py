@@ -6,7 +6,7 @@ remind.py, which this hook imports (the way dev-docs-index-check.py reuses check
 Spec: docs/reminders.md.
 
 SessionStart prints, as context for Claude (plain stdout on exit 0):
-  - `session_id: <id> (remind command: python3.14 -I <abs path>/remind.py)`, so the remind
+  - `session_id: <id> (remind command: <config>/scripts/py -I <abs path>/remind.py)`, so the remind
     skill can record which session owns a reminder, and run the exact command the
     settings allow rule matches (a `~/` spelling would not match it);
   - the payload for each due reminder this session owns and has not been given yet;
@@ -33,7 +33,11 @@ if TYPE_CHECKING:
     from remind import Reminder  # ty: ignore[unresolved-import]
 
 # absolute(), not resolve(): keep the symlinked config-dir path (see remind.CONFIG_DIR).
-SCRIPTS = Path(__file__).absolute().parent.parent / "skills" / "remind" / "scripts"
+# The linked path, not the repo file it points to: the printed commands must match the
+# allow rules in settings.base.json, which use the config dir.
+CONFIG = Path(__file__).absolute().parent.parent
+SCRIPTS = CONFIG / "skills" / "remind" / "scripts"
+PYTHON = CONFIG / "scripts" / "py"
 # Plain stdout is capped at 10,000 characters; past that Claude sees only a 2,000-character
 # preview. Stay under it with room to spare. A payload that doesn't fit stays undelivered
 # and arrives with the next prompt; digest lines that don't fit are counted, not printed.
@@ -64,8 +68,8 @@ def payload(reminder: Reminder, script: Path) -> str:
     else:
         lines.append(f"PLAN MISSING: {reminder.plan} does not exist. Tell the user.")
     lines.append(
-        f"When it is finished, close it with `python3.14 -I {script} done {reminder.id}`, "
-        f"or postpone it with `python3.14 -I {script} snooze {reminder.id} <2d|YYYY-MM-DD>`."
+        f"When it is finished, close it with `{PYTHON} -I {script} done {reminder.id}`, "
+        f"or postpone it with `{PYTHON} -I {script} snooze {reminder.id} <2d|YYYY-MM-DD>`."
     )
     return "\n".join(lines)
 
@@ -100,7 +104,7 @@ def run(data: dict[str, Any], remind: ModuleType) -> list[str]:
 
     out = Output()
     if event == "SessionStart":
-        out.add(f"session_id: {session_id} (remind command: python3.14 -I {remind.SCRIPT})")
+        out.add(f"session_id: {session_id} (remind command: {PYTHON} -I {remind.SCRIPT})")
     delivered_now: set[str] = set()
     for reminder in due:
         if reminder.session_id != session_id or session_id in reminder.delivered_to:

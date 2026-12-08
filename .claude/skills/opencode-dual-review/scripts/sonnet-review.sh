@@ -32,7 +32,7 @@ if ! grep -q -e 'NO_FINDINGS' -e '---FINDING-START---' "$OUT_FILE"; then
   echo "Sonnet returned no verdict; nothing posted. Raw output: $OUT_FILE" >&2
   exit 1
 fi
-if ! python3 -I "$SCRIPT_DIR/post_structured_review.py" "$REPO_DIR" "$PR_NUMBER" "$MODEL_LABEL" "$OUT_FILE" >&2; then
+if ! "$SCRIPT_DIR/../../../scripts/py" -I "$SCRIPT_DIR/post_structured_review.py" "$REPO_DIR" "$PR_NUMBER" "$MODEL_LABEL" "$OUT_FILE" >&2; then
   echo "ERROR: posting the Sonnet review to PR #$PR_NUMBER failed; findings are in $OUT_FILE" >&2
   exit 1
 fi

@@ -19,10 +19,10 @@ All driving goes through one stdlib-only helper. The skill runs from the project
 
 ```bash
 WIR="$HOME/.claude/skills/ios-sim/scripts/wir.py"
-python3 -I "$WIR" <subcommand> <udid> ...
+"$HOME/.claude/scripts/py" -I "$WIR" <subcommand> <udid> ...
 ```
 
-Everywhere below, `wir.py <subcommand>` means that invocation. `python3 -I` is deliberate: the helper is stdlib-only and target projects have no venv for it.
+Everywhere below, `wir.py <subcommand>` means that invocation. `scripts/py -I` (the config dir's Python launcher) is deliberate: the helper is stdlib-only, target projects have no venv for it, and their `python3` may be too old.
 
 ## Hard Rules
 

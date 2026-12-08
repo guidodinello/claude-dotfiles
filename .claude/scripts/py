@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs the Python that this repo's hooks and skill scripts need, with the
+# arguments given: `py -I script.py ...`.
+#
+# Plain `python3` is not enough: pyenv shims and a project's `.python-version`
+# can point it at an older version in whatever folder Claude Code starts in,
+# and the scripts rely on lazy annotations (PEP 649, Python 3.14), so they
+# fail to load there.
+#
+# MIN_MINOR is the one place the required version lives. Each candidate is
+# run, not just found on PATH: a pyenv `python3.X` shim exists for every
+# version pyenv has, and exits 127 in a folder pinned to another version.
+#
+# Exits 1 when no candidate works. Never 2: from a UserPromptSubmit hook that
+# blocks and erases the prompt, from a Stop hook it keeps Claude going.
+
+MIN_MINOR=14
+
+works() {
+    "$1" -I -c "import sys; sys.exit(sys.version_info < (3, $MIN_MINOR))" >/dev/null 2>&1
+}
+
+minor=$MIN_MINOR
+while [ "$minor" -le $((MIN_MINOR + 6)) ]; do
+    if command -v "python3.$minor" >/dev/null 2>&1 && works "python3.$minor"; then
+        exec "python3.$minor" "$@"
+    fi
+    minor=$((minor + 1))
+done
+if command -v python3 >/dev/null 2>&1 && works python3; then
+    exec python3 "$@"
+fi
+
+echo "py: no working Python 3.$MIN_MINOR or newer on PATH." \
+    "Install it with: uv python install 3.$MIN_MINOR" >&2
+exit 1

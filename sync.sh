@@ -508,12 +508,17 @@ git_hooks_path() {
 run_check() {
     local status=0 tool dst expected targets=()
 
-    for tool in jq python3.14 git; do
+    for tool in jq git; do
         if ! command -v "${tool}" >/dev/null 2>&1; then
             log_err "Required tool missing: ${tool}"
             status=1
         fi
     done
+    # The hooks run through this launcher; it explains what is missing itself.
+    if ! "${CLAUDE_SRC}/scripts/py" -c '' >/dev/null; then
+        log_err "No Python the hooks can use (see the message above)"
+        status=1
+    fi
 
     if [ -n "${TARGET_ARG}" ]; then
         targets+=("${TARGET_ARG}")

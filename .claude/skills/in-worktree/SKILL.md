@@ -204,18 +204,18 @@ After the inner skill finishes, report:
 - The cleanup command for when the user is fully done with this line of work, to run from the main checkout (see [Teardown](#teardown)):
 
   ```bash
-  python3 -I <skill-dir>/scripts/teardown.py <path> --label <herdr-label>
+  <skill-dir>/../../scripts/py -I <skill-dir>/scripts/teardown.py <path> --label <herdr-label>
   ```
 
 ## Teardown
 
-`scripts/teardown.py WORKTREE [--label LABEL] [--force] [--dry-run]` (stdlib Python, run with `python3 -I`; path relative to this skill's directory). Run it from the main checkout or the orchestrator, never from inside the worktree or from the herdr workspace being closed. Start with `--dry-run` to see the plan.
+`scripts/teardown.py WORKTREE [--label LABEL] [--force] [--dry-run]` (stdlib Python, run with `<skill-dir>/../../scripts/py -I`; path relative to this skill's directory). Run it from the main checkout or the orchestrator, never from inside the worktree or from the herdr workspace being closed. Start with `--dry-run` to see the plan.
 
 **`herdr workspace close` takes a workspace id, not a label.** Closing by label fails silently. The script resolves the id from the label and verifies the close.
 
 If the repo ships `.claude/skills/in-worktree/scripts/teardown-worktree.sh`, `teardown.py` runs it before removing the worktree; the lookup, the position in the action order, the no-`--label` caveat and the recovery if the removal fails are owned by the docstring (step 1b). Read the hook's logged output: a hook that could not clean up leaves the resources behind and has to be re-run by hand.
 
-The script's docstring (`python3 -I <skill-dir>/scripts/teardown.py --help`) owns the refusals, the order of actions, `--force` and the exit codes. Two things worth knowing here: the local branch is deleted only when its PR is merged, and `--force` skips the uncommitted-changes check, so use it only when that is intended. Tests: `python3 -I <skill-dir>/scripts/test_teardown.py`.
+The script's docstring (`<skill-dir>/../../scripts/py -I <skill-dir>/scripts/teardown.py --help`) owns the refusals, the order of actions, `--force` and the exit codes. Two things worth knowing here: the local branch is deleted only when its PR is merged, and `--force` skips the uncommitted-changes check, so use it only when that is intended. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_teardown.py`.
 
 ## Notes
 

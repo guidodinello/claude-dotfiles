@@ -130,7 +130,7 @@ A PR needs review if it has no `reviewed` or `ready-to-merge` label (or has
 `pending-review`). Do not hand-type the spawn recipe: one script does it.
 
 ```bash
-python3 -I <this skill's base directory>/scripts/spawn_reviewer.py <PR> \
+<this skill's base directory>/../../scripts/py -I <this skill's base directory>/scripts/spawn_reviewer.py <PR> \
   [-R <owner/repo>] [--context "<PR-specific context>"]
 ```
 
@@ -267,7 +267,7 @@ PR and the reviewer agents in one process, prints one line per event, and keeps
 watching until every PR reaches a `--until` condition or the timeout:
 
 ```bash
-python3 -I <this skill's base directory>/scripts/watch.py -R <owner/repo> \
+<this skill's base directory>/../../scripts/py -I <this skill's base directory>/scripts/watch.py -R <owner/repo> \
   --pr <n> --pr <m> --agent <reviewer-name> \
   --until merged,closed,check-failed,dirty --timeout 90 --interval 30 \
   --state <durable-dir>/watch-<run>.json --exit-on-first-event

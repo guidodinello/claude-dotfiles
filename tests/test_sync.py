@@ -38,6 +38,9 @@ class ScriptCase(unittest.TestCase):
         self.write(self.src / "hooks" / "h.sh", "#!/bin/sh\n")
         self.write(self.src / "skills" / "s" / "SKILL.md", "skill")
         shutil.copy2(REPO / ".claude" / "settings.base.json", self.src / "settings.base.json")
+        # `sync.sh --check` runs the hooks' Python launcher to prove a usable Python exists.
+        (self.src / "scripts").mkdir()
+        shutil.copy2(REPO / ".claude" / "scripts" / "py", self.src / "scripts" / "py")
 
     @staticmethod
     def write(path: Path, text: str) -> Path:

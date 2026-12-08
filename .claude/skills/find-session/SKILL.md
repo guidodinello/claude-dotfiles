@@ -18,7 +18,7 @@ Load when the user wants to find or reopen a past Claude Code session from keywo
 
 ## Steps
 
-1. Run `python3 ~/.claude/skills/find-session/scripts/find_session.py <terms...>`. Every term must match. Add `-p <project-substring>` when the user names a project and `-d <days>` when they give a time hint.
+1. Run `~/.claude/scripts/py ~/.claude/skills/find-session/scripts/find_session.py <terms...>`. Every term must match. Add `-p <project-substring>` when the user names a project and `-d <days>` when they give a time hint.
 2. Use short single-concept terms, such as a ticket id, a PR number, a repo name or a distinctive word. People are often named by nickname (Felipe or Feli), so on a miss drop terms or try variants before concluding.
 3. If nothing matches, retry with `--tools`, which also searches tool output (PR diffs, gh output).
 4. Answer with the top session id, its last-active date, one line on why it matches (opened prompt, PRs, snippet), and the `resume:` command. Mention a runner-up only if the scores are close.
@@ -46,11 +46,11 @@ mostly tool output, and a long session can pass 100 MB. Don't write a one-off pa
 script already handles the format.
 
 ```bash
-python3 ~/.claude/skills/find-session/scripts/render_session.py --session <id-prefix | path.jsonl> --out <dir>
-python3 ~/.claude/skills/find-session/scripts/render_session.py --session <id> --errors-only --out <dir>
-python3 ~/.claude/skills/find-session/scripts/render_session.py --session <id> \
+~/.claude/scripts/py ~/.claude/skills/find-session/scripts/render_session.py --session <id-prefix | path.jsonl> --out <dir>
+~/.claude/scripts/py ~/.claude/skills/find-session/scripts/render_session.py --session <id> --errors-only --out <dir>
+~/.claude/scripts/py ~/.claude/skills/find-session/scripts/render_session.py --session <id> \
     --since 2026-11-07T04:00 --until 2026-11-07 --out <dir>
-python3 ~/.claude/skills/find-session/scripts/render_session.py --repo <repo-path> --count 5 \
+~/.claude/scripts/py ~/.claude/skills/find-session/scripts/render_session.py --repo <repo-path> --count 5 \
     --exclude <current-session-id> --also-prefix ~/orca/workspaces/<repo> --out <dir>
 ```
 

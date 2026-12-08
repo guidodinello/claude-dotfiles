@@ -25,9 +25,10 @@ unreadable transcript, a missing checker or any error exits 0 and never keeps Cl
 stopping. `stop_hook_active` (already continuing because of a Stop hook) also exits 0, so
 it blocks at most once per turn and can never loop.
 
-It needs Python 3.14, so the hook command calls `python3.14`, not `python3`: a plain
-`python3` can resolve to an older version (pyenv shims, a project's `.python-version`),
-and the script then fails while loading, before any of this handling runs.
+The hook command runs it through `scripts/py`, which picks a Python new enough for it:
+a plain `python3` can resolve to an older version (pyenv shims, a project's
+`.python-version`), and the script then fails while loading, before any of this
+handling runs.
 """
 
 import json

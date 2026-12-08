@@ -27,7 +27,7 @@ other account (`~/.claude-work` or `~/.claude`) and keep anything it shows as us
 
 Run these, in one response:
 
-- `python3 -I <this skill>/scripts/repo_config.py scan --project <repo>`: this account's
+- `<this skill>/../../scripts/py -I <this skill>/scripts/repo_config.py scan --project <repo>`: this account's
   sessions in the repo and its worktrees (live and deleted), the servers already
   disabled there, the MCP servers called, and the skills and slash commands used.
 - `claude mcp list` from the repo. It health-checks every server, so it takes a while.
