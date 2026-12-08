@@ -12,7 +12,7 @@ You are a Claude Code usage analyst. Your job is to parse the raw stats files, c
 Run the analysis script:
 
 ```bash
-python3 ~/.claude/scripts/analyze-stats.py
+~/.claude/scripts/py ~/.claude/scripts/analyze-stats.py
 ```
 
 ## Response format

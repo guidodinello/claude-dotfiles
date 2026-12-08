@@ -20,11 +20,11 @@ they run from any directory.
 
 1. **Fetch.** Add the new release's AA slug to `watch` in `references/roles.json` (the URL
    path of `artificialanalysis.ai/models/<slug>`), then run:
-   `python3 <skill-dir>/scripts/aa_frontier.py fetch`
+   `<skill-dir>/../../scripts/py <skill-dir>/scripts/aa_frontier.py fetch`
    This writes `~/.claude/model-frontier/snapshots/<date>-v<index version>.json`. The
    script reads the data embedded in the page with plain HTTP, no browser. If it fails
    with `scrape failed`, the page layout changed: fix the parser, don't guess numbers.
-2. **Report.** Run `python3 <skill-dir>/scripts/aa_frontier.py report --previous <older snapshot>`.
+2. **Report.** Run `<skill-dir>/../../scripts/py <skill-dir>/scripts/aa_frontier.py report --previous <older snapshot>`.
    You get a table of every variant, the move options per role, and an SVG plot next to
    the snapshot. Open it with `open <path>.svg` and give the user the path. Diffs only
    work within one index version; the script refuses to compare v4 with v5.
@@ -48,7 +48,7 @@ they run from any directory.
 4. **Record, then apply.** Before changing any flag, record the decision with its baseline.
    Transcripts expire after `cleanupPeriodDays` (30 by default), so the baseline is gone if
    you wait:
-   `python3 <skill-dir>/scripts/model_retro.py record --id <yyyy-mm-dd-short-name> --kind code-review --from claude-sonnet-5-5@medium --to claude-sonnet-5-5@high --change "<what changed, in which file>"`
+   `<skill-dir>/../../scripts/py <skill-dir>/scripts/model_retro.py record --id <yyyy-mm-dd-short-name> --kind code-review --from claude-sonnet-5-5@medium --to claude-sonnet-5-5@high --change "<what changed, in which file>"`
    Add one `--verify "<what to confirm at runtime>"` per thing a diff can't prove, such as
    "the first review shows claude-sonnet-5-5@high". `check` lists open items until
    `model_retro.py verified --id <id> --item <n>` marks them done.
@@ -57,7 +57,7 @@ they run from any directory.
 
 ## Checking a past decision
 
-Run `python3 <skill-dir>/scripts/model_retro.py check --id <id>`, and add `--save` to store the result
+Run `<skill-dir>/../../scripts/py <skill-dir>/scripts/model_retro.py check --id <id>`, and add `--save` to store the result
 in the decision. It measures sessions of the decision's kind that ran the new variant (the
 change goes live at merge and sync, not on the decision date) and compares:
 

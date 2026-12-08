@@ -20,7 +20,7 @@ The method lives here and in [references/method.md](references/method.md). Every
 The orchestrator runs from the project's working directory, so call the scripts by their installed absolute path. Use exactly this invocation, so one permission rule matches it:
 
 ```bash
-python3 -I <home>/.claude/skills/orca-orchestration/scripts/<script>.py ...
+<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/<script>.py ...
 ```
 
 `<home>` is the expanded home directory, written literally (the auto-mode classifier matches the literal command). The profile records the expanded form.
@@ -33,7 +33,7 @@ python3 -I <home>/.claude/skills/orca-orchestration/scripts/<script>.py ...
 | `wlaunch.py code <worktree> --title <t> --planner <handle>` | After you read and accepted the plan: saves the pending plan to `.task-plan.md`, starts the coder (`CODE_COMMAND`) in auto mode on it, then closes the planner; prints `{worktree, handle}`. Refuses when no plan is pending |
 | `wsend.py <handle> "<text>"` / `--menu <n>` | Send one line (text, then a bare Enter) or a bare menu number. Refuses multi-line or over 400 chars: use the answers file |
 | `wwatch2.py [--follow] <minutes> <worker>...` | Block until READY (plan or question), PR (the worker's own `gh pr create`), IDLE, STUCK, NOTRANSCRIPT, DEAD (no live claude in the worktree; a reviewer session there hides it) or TIMEOUT. One-shot: run it in the background. `--follow`: one line per event, each once; run it under Monitor |
-| `../babysit-prs/scripts/watch.py -R <repo> --pr <n>... --agent <id>...` | Durable watcher for PRs (merged, review, label, failed check, conflict) and herdr agents, one line per event, re-arms itself. Use it instead of any hand-written `seq`/`sleep` loop. Flags and rules: the babysit-prs skill, "Loop until clear". Invoke as `python3 -I <home>/.claude/skills/babysit-prs/scripts/watch.py ...` |
+| `../babysit-prs/scripts/watch.py -R <repo> --pr <n>... --agent <id>...` | Durable watcher for PRs (merged, review, label, failed check, conflict) and herdr agents, one line per event, re-arms itself. Use it instead of any hand-written `seq`/`sleep` loop. Flags and rules: the babysit-prs skill, "Loop until clear". Invoke as `<home>/.claude/scripts/py -I <home>/.claude/skills/babysit-prs/scripts/watch.py ...` |
 | `wplan.py <worker>` | Print the latest `ExitPlanMode` plan |
 | `repo_facts.py <owner/repo[@branch]>...` | Live GitHub facts per repo (archived, merge methods, approvals, required checks, workflows), read-only, to compare with the profile's repo table |
 | `fb.sh <handle> "<text>"` | Pick "Tell Claude what to change" (option 3) on the plan menu and submit one short line |

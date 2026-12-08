@@ -44,7 +44,7 @@ product-repo PRs unless the user says so.
    outside the repo, e.g. Orca's `~/orca/workspaces/<repo>`, or worker sessions are missed):
 
    ```bash
-   python3 "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/find-session/scripts/render_session.py" \
+   "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/scripts/py" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/find-session/scripts/render_session.py" \
      --repo "$(git rev-parse --show-toplevel)" --also-prefix <worktree-root> \
      --config-dir "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
      --out <scratchpad>/retro --exclude <full-current-session-id> --count 5

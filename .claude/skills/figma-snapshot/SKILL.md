@@ -62,7 +62,7 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 ## Execution Steps
 
 1. Find the snapshot dir: `--dir`, else `$FIGMA_SNAPSHOT_DIR`, else `./my-dev-things/designs` if `./my-dev-things` exists, else `./designs`.
-2. `python3 -I ~/.claude/skills/figma-snapshot/scripts/figma_snapshot.py check`
+2. `~/.claude/scripts/py -I ~/.claude/skills/figma-snapshot/scripts/figma_snapshot.py check`
 3. If it reports a change or the snapshot is missing, run `pull`.
 4. Read only the group folders the task needs: `README.md` first, then the PNGs it names.
 5. For the implementation itself, map elements to the project's existing design-system components and tokens, not raw hex values.

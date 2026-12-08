@@ -409,7 +409,7 @@ run_with_model() {
 post_review_comment() {
   local model="$1"
   local out_file="$2"
-  python3 -I "$SCRIPT_DIR/post_structured_review.py" "$REPO_DIR" "$PR_NUMBER" "$model" "$out_file" >&2
+  "$SCRIPT_DIR/../../../scripts/py" -I "$SCRIPT_DIR/post_structured_review.py" "$REPO_DIR" "$PR_NUMBER" "$model" "$out_file" >&2
 }
 
 review_slot() {

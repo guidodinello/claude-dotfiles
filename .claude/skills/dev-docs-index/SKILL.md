@@ -238,7 +238,7 @@ There's no permanent gap list here — it goes stale the moment someone adds a f
 Instead, run the checker from the repo (or workspace) root:
 
 ```bash
-python3 -I ~/.claude/skills/dev-docs-index/scripts/check_index.py   # defaults to ./my-dev-things
+~/.claude/scripts/py -I ~/.claude/skills/dev-docs-index/scripts/check_index.py   # defaults to ./my-dev-things
 ```
 
 It prints one `<path>: <problem>` line per gap and exits 1 when there are any. It checks
