@@ -152,7 +152,12 @@
     "find-skills": "user-invocable-only",
     "gentle-ai-bench": "user-invocable-only",
     "issue-creation": "user-invocable-only",
-    "skill-improver": "user-invocable-only"
+    "skill-improver": "user-invocable-only",
+    "client-issue-workflow": "user-invocable-only",
+    "design-review": "user-invocable-only",
+    "test-health": "user-invocable-only",
+    "anthropic-skills:skill-creator": "off",
+    "anthropic-skills:deep-research": "off"
   },
   "hooks": {
     "PreToolUse": [
