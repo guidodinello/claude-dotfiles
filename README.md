@@ -60,7 +60,7 @@ Pushing first overwrites your edit with the older global version.
 
 Required (`./sync.sh --check` reports a missing one):
 
-- `git`, `jq` and `python3.14` (the hooks and skill scripts rely on its lazy annotations, and fail to load on an older Python). The hooks call `python3.14` by name, so a `python3` that pyenv or a project's `.python-version` points at an older version can't break them; `uv python install 3.14` provides the command. `sync.sh` refuses to run without `jq`; `--check` reports it instead.
+- `git`, `jq` and a recent Python. The hooks and skill scripts run through `.claude/scripts/py`, which holds the minimum version and finds a matching interpreter even where pyenv or a project's `.python-version` points `python3` at an older one; it says how to install one when none is found (`./sync.sh --check` runs it). `sync.sh` refuses to run without `jq`; `--check` reports it instead.
 
 Assumed, not shipped (`--check` warns when one is missing; nothing fails):
 

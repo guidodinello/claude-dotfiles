@@ -36,7 +36,7 @@ tracker row, but the row stays the source of truth.
      `<config dir>/reminders/plans/<id>.md` and creates the folder. Write the plan there and
      pass the same `--id` to `add`. `done` archives that plan along with the reminder.
 2. **Get this session's id and the remind command.** At the top of the session's context,
-   the hook prints `session_id: <id> (remind command: python3.14 -I /abs/.../remind.py)`.
+   the hook prints `session_id: <id> (remind command: /abs/.../scripts/py -I /abs/.../remind.py)`.
    If you can't see that line (for example, after compaction), ask the user for the id
    instead of guessing. A wrong id means the reminder never reaches this session.
 3. **Run it with the remind command exactly as printed.** It uses an absolute path, which
