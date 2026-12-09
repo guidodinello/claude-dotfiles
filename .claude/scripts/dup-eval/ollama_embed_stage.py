@@ -2,7 +2,7 @@
 """Stage for dup_eval.py, candidate generator: nearest neighbours over local embeddings.
 
     ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
-                          [--prefix TEXT] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+                          [--prefix TEXT] [--max-chunks N] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
 
 Splits the checkout (the current directory) into chunks of one definition each where it can
 (plain-text chunker below, no parser), embeds every chunk with a local Ollama server, marks the
@@ -58,7 +58,8 @@ log = logging.getLogger("ollama_embed_stage")
 BATCH_SIZE = 32  # inputs per /api/embed call
 WINDOW_LINES = 40  # the fallback chunk: a fixed window of lines
 MIN_STRETCH_LINES = 3  # an uncovered stretch of a source file needs this many non-blank lines
-MAX_FILE_BYTES = 256 * 1024
+MAX_FILE_BYTES = client.MAX_FILE_BYTES
+DEFAULT_MAX_CHUNKS = 50_000  # the comparison holds one vector per chunk in memory
 BINARY_SNIFF_BYTES = 8192
 SKIP_DIRS = frozenset({"node_modules", "dist", "build", ".next", "coverage", "vendor"})
 SKIP_FILE_PATTERNS = ("*.min.js", "*.map", "*.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock")
@@ -246,13 +247,15 @@ def lex_py(lines: list[str]) -> list[Line]:
 DECL_RE = re.compile(
     r"^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?"
     r"(function\*?|const\s+enum|const|let|var|class|abstract\s+class|interface|type|enum)"
-    r"\s+\*?\s*([A-Za-z_$][\w$]*)")
+    r"\s+(?:\*\s*)?([A-Za-z_$][\w$]*)")
 IMPORT_RE = re.compile(r"^\s*(?:import\b|export\s*(?:\*|\{|type\s*\{))")
 DECORATOR_RE = re.compile(r"^\s*@[\w$.]+(?:\([^)]*\))?\s*")
 MODIFIER_RE = re.compile(
     r"^\s*(?:public|private|protected|static|readonly|async|override|abstract|declare|get|set|accessor)"
     r"\s+(?=[#\w$\[*])")
-MEMBER_RE = re.compile(r"^\s*\*?\s*(#?[\w$]+|\[[^\]]*\])\s*[?!]?\s*(?:<[^()]*>)?\s*([(=:;]|$)")
+# Each optional part owns the whitespace after it: with two whitespace runs side by side a long
+# run of spaces can be split in as many ways as it has characters, and a failed match tries all.
+MEMBER_RE = re.compile(r"^\s*(?:\*\s*)?(#?[\w$]+|\[[^\]]*\])\s*(?:[?!]\s*)?(?:<[^()]*>\s*)?([(=:;]|$)")
 # A statement is not over when the next line starts with one of these, or this one ends with one.
 CONTINUATIONS = (".", "?", ":", "&&", "||", "|", "&", "+", "=", "{", "as ", "satisfies ", "extends ",
                  "implements ")
@@ -578,6 +581,10 @@ def walk_files(root: Path, ignore: list[str]) -> tuple[list[tuple[str, str]], in
                 skipped += 1
                 continue
             try:
+                # The size is asked before the read, so a huge file is never loaded.
+                if path.stat().st_size > MAX_FILE_BYTES:
+                    skipped += 1
+                    continue
                 raw = path.read_bytes()
             except OSError as exc:
                 log.warning("cannot read %s: %s", rel, exc.strerror or exc)
@@ -912,6 +919,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     chunks = [chunk for path, text in files for chunk in chunk_file(path, text)]
     if not chunks:
         raise StageError("no source files to embed in the checkout (all ignored, skipped or empty)")
+    if len(chunks) > args.max_chunks:
+        raise StageError(f"the checkout gives {len(chunks)} chunks, over --max-chunks {args.max_chunks}: "
+                         "narrow it with --ignore, or raise the limit")
     # The prefix is part of the embedded text, so it is part of the key: a vector made with one
     # prefix never answers for another, or for none.
     texts = [args.prefix + c.text for c in chunks]
@@ -941,12 +951,16 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--prefix", default="",
                    help="task instruction put in front of every chunk before embedding, for models "
                         "trained with one (Ollama does not add it)")
+    p.add_argument("--max-chunks", type=int, default=DEFAULT_MAX_CHUNKS,
+                   help="stop with an error when the checkout gives more chunks than this")
     p.add_argument("--host", default=client.DEFAULT_HOST)
     p.add_argument("--ignore", action="append", default=[], help="glob on the relative path (repeatable)")
     p.add_argument("--allow-temp-cache", action="store_true", help="allow --cache under a temp dir (tests)")
     args = p.parse_args()
     if args.top_k < 1:
         p.error("--top-k must be at least 1")
+    if args.max_chunks < 1:
+        p.error("--max-chunks must be at least 1")
     if not (-1.0 <= args.min_similarity <= 1.0):
         p.error("--min-similarity must be between -1 and 1")
     return args

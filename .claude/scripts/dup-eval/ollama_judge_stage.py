@@ -122,7 +122,8 @@ def read_side(root: Path, rel: Any, lines: Any, context: int, max_lines: int | N
               ) -> tuple[str, str, bool]:
     """(code, "start-end" as asked, whether it was cut) for one side of a finding. Raises
     Unreadable for: a path that is not a file inside the checkout, a non-UTF-8 file, lines
-    missing or malformed, a start past the end of the file."""
+    missing or malformed, a start past the end of the file, a file over the size the embed
+    stage reads."""
     if (not isinstance(rel, str) or not isinstance(lines, list) or len(lines) != 2
             or not all(isinstance(n, int) and not isinstance(n, bool) for n in lines)
             or not 1 <= lines[0] <= lines[1]):
@@ -132,6 +133,8 @@ def read_side(root: Path, rel: Any, lines: Any, context: int, max_lines: int | N
     if not path.is_relative_to(root) or not path.is_file():
         raise Unreadable(f"{rel}: not a file inside the checkout")
     try:
+        if path.stat().st_size > client.MAX_FILE_BYTES:
+            raise Unreadable(f"{rel}: over {client.MAX_FILE_BYTES // 1024} KB, not read")
         # Bytes, not read_text: universal newlines would turn a lone \r into a line break and
         # number the lines differently from the embed stage, which splits on \n only.
         file_lines = client.split_lines(path.read_bytes().decode("utf-8"))

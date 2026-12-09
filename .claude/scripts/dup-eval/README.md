@@ -383,7 +383,8 @@ server, an HTTP error or a malformed answer is an error exit too, never zero fin
 
 ```text
 ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
-                      [--prefix TEXT] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+                      [--prefix TEXT] [--max-chunks N] [--host URL] [--ignore GLOB]...
+                      [--allow-temp-cache]
 ollama_judge_stage.py --model NAME [--api decision|chat] [--host URL] [--prompt FILE]
                       [--context-lines 0] [--min-same-probability X] [--max-code-lines N]
 ```
@@ -476,6 +477,11 @@ Metrics: `chunks_total`, `chunks_embedded` (computed now), `chunks_cached`, `chu
 `pairs_emitted` (findings, mirrored ones included), `mirrored_findings`, `embed_seconds`,
 `files_skipped` (files skipped one by one; files inside a skipped folder are not counted).
 
+Limits on what it will take in: a file over 256 KB is skipped without being read, and a
+checkout that gives more than `--max-chunks` chunks (default 50,000) is an error exit, since
+the comparison holds one vector per chunk in memory. Narrow the checkout with `--ignore` or
+raise the limit. The judge stage reports a side in a file over 256 KB as unreadable.
+
 ### Judge stage
 
 It needs `previous_findings` (an earlier stage's candidates); without them it is an error exit.
@@ -509,7 +515,7 @@ once (the chat retry adds a turn and uses `seed 43`), then **kept** with `; judg
 so the filter never hides a candidate it could not judge. A 400 or 413 on one pair (the
 prompt is over the model's context or the request over 64 KiB; decided by the status, never by
 the text) is kept with `; judge: too long`. A finding that cannot be read (missing file, not UTF-8, path outside the checkout, no
-`*_lines`, a start past the end of the file) is dropped and counted, unless none of the
+`*_lines`, a start past the end of the file, a file over 256 KB) is dropped and counted, unless none of the
 previous findings can be read: that is an error exit naming the count and the first reason.
 A 404, a 5xx, an
 unreachable server or a body that is not JSON is an error exit. And when a run has 3 or more
