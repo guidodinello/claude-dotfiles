@@ -383,7 +383,7 @@ server, an HTTP error or a malformed answer is an error exit too, never zero fin
 
 ```text
 ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
-                      [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+                      [--prefix TEXT] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
 ollama_judge_stage.py --model NAME [--api decision|chat] [--host URL] [--prompt FILE]
                       [--context-lines 0] [--min-same-probability X] [--max-code-lines N]
 ```
@@ -391,6 +391,13 @@ ollama_judge_stage.py --model NAME [--api decision|chat] [--host URL] [--prompt 
 `--top-k` and `--min-similarity` are defaults to tune per model: cosine values are not
 comparable between embedding models. A cold cache on a big repository can need a stage
 `timeout` above the default 1800.
+
+`--prefix TEXT` puts a task instruction in front of every chunk before it is embedded. Some
+embedding models are trained with one (for example `task: sentence similarity | query: ` for
+`embeddinggemma`, `search_document: ` for `nomic-embed-text`; see the model's card), and
+Ollama's template for them is the bare prompt, so the caller has to add it. Both sides of a
+pair get the same prefix. It is part of the cache key, so runs with different prefixes share
+a cache directory without mixing vectors.
 
 ### Endpoints
 

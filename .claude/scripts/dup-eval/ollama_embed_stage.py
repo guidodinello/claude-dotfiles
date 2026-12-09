@@ -826,7 +826,7 @@ def vectors_for(chunks: list[Chunk], keys: list[str], args: argparse.Namespace,
             by_key[key] = vector
             cached += 1
         else:
-            missing.setdefault(key, chunk.text)
+            missing.setdefault(key, args.prefix + chunk.text)
     started = time.monotonic()
     todo = list(missing.items())
     for i in range(0, len(todo), BATCH_SIZE):
@@ -911,7 +911,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     chunks = [chunk for path, text in files for chunk in chunk_file(path, text)]
     if not chunks:
         raise StageError("no source files to embed in the checkout (all ignored, skipped or empty)")
-    keys = [cache_key(args.model, c.text) for c in chunks]
+    # The prefix is part of the embedded text, so it is part of the key: a vector made with one
+    # prefix never answers for another, or for none.
+    keys = [cache_key(args.model, args.prefix + c.text) for c in chunks]
     vectors, embedded, cached, seconds = vectors_for(chunks, keys, args, cache)
 
     pairs, new, mirrored_findings = find_pairs(chunks, keys, vectors, added, renamed,
@@ -934,6 +936,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="neighbours per new chunk (tune per model)")
     p.add_argument("--min-similarity", type=float, default=DEFAULT_MIN_SIMILARITY,
                    help="lowest cosine to emit (tune per model)")
+    p.add_argument("--prefix", default="",
+                   help="task instruction put in front of every chunk before embedding, for models "
+                        "trained with one (Ollama does not add it)")
     p.add_argument("--host", default=client.DEFAULT_HOST)
     p.add_argument("--ignore", action="append", default=[], help="glob on the relative path (repeatable)")
     p.add_argument("--allow-temp-cache", action="store_true", help="allow --cache under a temp dir (tests)")
