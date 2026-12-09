@@ -5,7 +5,7 @@ Run: python3 -m unittest discover -s tests
 The fixture is the synthetic repository demo.py writes (two commits, the second repeats code
 from the first). Stages are the fake stage or a fake `claude` on PATH: no network, no model.
 Every harness run passes --allow-temp-out because the tests write under the temp dir, except
-the one that checks the refusal."""
+the ones that check it is refused."""
 
 import ast
 import copy
