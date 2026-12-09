@@ -71,6 +71,20 @@ Wired globally from `settings.base.json` on both events. It brings back reminder
 
 Design and decisions: [reminders.md](reminders.md).
 
+### herdr-work-resume.sh (machine-wired, work profile only)
+
+Herdr stores each pane's Claude session ID but not the pane's environment, so its stock restore command, `claude --resume <id>`, looks in `~/.claude` and can't find a session started with `CLAUDE_CONFIG_DIR=~/.claude-work`. On SessionStart and UserPromptSubmit this hook reports the same session to herdr with `env CLAUDE_CONFIG_DIR=~/.claude-work claude --resume <id>`. Herdr stores that command for the pane and uses it on restore.
+
+- **Report order:** herdr keeps the report with the highest `--seq`. Herdr's own hook uses the current time in nanoseconds, so this one adds one second to win whichever hook runs first. It retries up to 8 times, 0.25 s apart, because herdr rejects a report until it has seen the Claude process.
+- **Failing safe:** it always exits 0. Outside herdr (`HERDR_ENV` unset), without a pane ID, `herdr` or `jq`, for a subagent, or for any other event, it does nothing.
+- **Wiring:** `sync.sh` links the script into every config dir but `settings.base.json` doesn't wire it, because it's only right for the `~/.claude-work` profile. Wire it by hand in that profile's `settings.json`, as Linux does (`sync.sh` keeps it as a live-only hook):
+
+```json
+{ "hooks": [{ "type": "command", "command": "bash '/home/guido/.claude-work/hooks/herdr-work-resume.sh'", "timeout": 10 }] }
+```
+
+under both `SessionStart` and `UserPromptSubmit`.
+
 ---
 
 ## PreToolUse (Safety Guards)
