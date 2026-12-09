@@ -2,7 +2,7 @@
 """Stage for dup_eval.py, candidate generator: nearest neighbours over local embeddings.
 
     ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
-                          [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+                          [--prefix TEXT] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
 
 Splits the checkout (the current directory) into chunks of one definition each where it can
 (plain-text chunker below, no parser), embeds every chunk with a local Ollama server, marks the
@@ -815,18 +815,19 @@ def normalised(vector: list[float]) -> list[float]:
     return [x / norm for x in vector]
 
 
-def vectors_for(chunks: list[Chunk], keys: list[str], args: argparse.Namespace,
+def vectors_for(texts: list[str], keys: list[str], args: argparse.Namespace,
                 cache: Path) -> tuple[list[list[float]], int, int, float]:
-    """(normalised vector per chunk, chunks embedded now, chunks read from cache, seconds)."""
+    """(normalised vector per text, texts embedded now, texts read from cache, seconds).
+    `texts` are sent as given and `keys` are their cache keys, in the same order."""
     by_key: dict[str, list[float]] = {}
     cached = 0
     missing: dict[str, str] = {}  # key -> text, in chunk order, one entry per distinct text
-    for chunk, key in zip(chunks, keys):
+    for text, key in zip(texts, keys):
         if (vector := read_cached(cache, args.model, key)) is not None:
             by_key[key] = vector
             cached += 1
         else:
-            missing.setdefault(key, args.prefix + chunk.text)
+            missing.setdefault(key, text)
     started = time.monotonic()
     todo = list(missing.items())
     for i in range(0, len(todo), BATCH_SIZE):
@@ -838,7 +839,7 @@ def vectors_for(chunks: list[Chunk], keys: list[str], args: argparse.Namespace,
     dims = {len(v) for v in by_key.values()}
     if len(dims) != 1:
         raise OllamaError(f"embeddings of different sizes {sorted(dims)}: the cache and the server disagree")
-    return [normalised(by_key[key]) for key in keys], len(chunks) - cached, cached, seconds
+    return [normalised(by_key[key]) for key in keys], len(texts) - cached, cached, seconds
 
 
 # ------------------------------------------------------------------------------ search
@@ -913,8 +914,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise StageError("no source files to embed in the checkout (all ignored, skipped or empty)")
     # The prefix is part of the embedded text, so it is part of the key: a vector made with one
     # prefix never answers for another, or for none.
-    keys = [cache_key(args.model, args.prefix + c.text) for c in chunks]
-    vectors, embedded, cached, seconds = vectors_for(chunks, keys, args, cache)
+    texts = [args.prefix + c.text for c in chunks]
+    keys = [cache_key(args.model, text) for text in texts]
+    vectors, embedded, cached, seconds = vectors_for(texts, keys, args, cache)
 
     pairs, new, mirrored_findings = find_pairs(chunks, keys, vectors, added, renamed,
                                                args.top_k, args.min_similarity)
