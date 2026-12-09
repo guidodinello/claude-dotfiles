@@ -375,8 +375,9 @@ head tree, so a duplicate whose original sits in a path the ignores cover is mis
 
 ## Ollama stages
 
-Two stages that use only a local Ollama server (default `http://localhost:11434`) and send
-nothing off the machine. Standard library only. They never pull a model: a model that is not
+Two stages that use only a local Ollama server (default `http://localhost:11434`): with the
+default `--host` nothing leaves the machine (`--host` sends the code wherever it points).
+Standard library only. They never pull a model: a model that is not
 there is an error exit whose message names the `ollama pull` command to run. An unreachable
 server, an HTTP error or a malformed answer is an error exit too, never zero findings.
 
@@ -405,8 +406,8 @@ server; "docs only" means no model that could answer was installed.
 
 Errors: a model that is not pulled is a 404 `{"error": "model 'X' not found"}` on every
 endpoint; a prompt over the model's context on `/v1/systemone` is a 400 (decision models
-here have 2048 tokens and never truncate); a model without the capability is a 400 on the
-other endpoints. The tests' fake server reproduces these shapes.
+here have 2048 tokens and never truncate) and a request body over 64 KiB (text and schema) is
+a 413; a model without the capability is a 400 on the other endpoints. The tests' fake server reproduces these shapes.
 
 ### Embed stage
 
@@ -453,6 +454,11 @@ them.
 as the jscpd stage, so the arms are counted alike. `mirrored_findings` counts the findings
 that exist only because of the mirroring.
 
+**What was added.** The new chunks come from the diff on stdin. A file the walker embeds whose
+diff block is `Binary files ... differ` (a `-diff` gitattribute makes a text file look like that)
+is an error exit: the stage could not see what was added. Mode-only changes, empty new files,
+deletions and files the walker skips give an honest zero.
+
 Metrics: `chunks_total`, `chunks_embedded` (computed now), `chunks_cached`, `chunks_new`,
 `pairs_emitted` (findings, mirrored ones included), `mirrored_findings`, `embed_seconds`,
 `files_skipped` (files skipped one by one; files inside a skipped folder are not counted).
@@ -472,7 +478,9 @@ emits the findings judged "same", unchanged except that the answer is appended t
   can be studied from the raw output.
 - **`--api chat`** uses `/api/chat`, for a model with the `completion` capability, with a JSON
   schema in `format` (`verdict`: `same`/`different`, `reason`), `temperature 0` and `seed 42`.
-  The reason is appended as `; judge: same: <reason>`.
+  The reason is appended as `; judge: same: <reason>`. The stage appends one answer-format
+  line to the filled prompt (also to a custom `--prompt`), so the prompt is not sent exactly as
+  written; the retry adds a further turn.
 - **Preflight.** Before any pair, `/api/show` must list the capability the chosen `--api` needs;
   otherwise it is an error exit naming it (a model without it would answer every call with a
   400).
@@ -485,10 +493,12 @@ emits the findings judged "same", unchanged except that the answer is appended t
 
 What is not dropped: a finding the model answered badly (not the shape asked for) is retried
 once (the chat retry adds a turn and uses `seed 43`), then **kept** with `; judge: unjudged`,
-so the filter never hides a candidate it could not judge. A 400 on one pair (the prompt is over
-the model's context; decided by the status, never by the text) is kept with `; judge: too
-long`. A finding that cannot be read (missing file, not UTF-8, path outside the checkout, no
-`*_lines`, a start past the end of the file) is dropped and counted. A 404, a 5xx, an
+so the filter never hides a candidate it could not judge. A 400 or 413 on one pair (the
+prompt is over the model's context or the request over 64 KiB; decided by the status, never by
+the text) is kept with `; judge: too long`. A finding that cannot be read (missing file, not UTF-8, path outside the checkout, no
+`*_lines`, a start past the end of the file) is dropped and counted, unless none of the
+previous findings can be read: that is an error exit naming the count and the first reason.
+A 404, a 5xx, an
 unreachable server or a body that is not JSON is an error exit. And when a run has 3 or more
 readable pairs and every one of them ended `too long` or `unjudged`, the stage exits with an
 error: a filter that judged nothing is not a result.

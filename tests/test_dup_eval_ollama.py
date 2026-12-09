@@ -19,8 +19,10 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HARNESS = REPO_ROOT / ".claude" / "scripts" / "dup-eval"
@@ -98,7 +100,9 @@ def same_for_new_same(body):
 class FakeOllama:
     """The endpoints the stages use, with the real response shapes. Every request is logged.
     `forced[path] = (status, raw body bytes)` makes a path fail; the model-not-found answer is
-    Ollama's own: 404 {"error": "model 'X' not found"}."""
+    Ollama's own: 404 {"error": "model 'X' not found"}. A model without the capability an
+    endpoint needs gets a 400, as on the real server (the /api/embed and /api/chat messages
+    were observed on a decision-only model; the /v1/systemone one is a guess)."""
 
     def __init__(self):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -130,7 +134,16 @@ class FakeOllama:
     def bodies(self, path):
         return [body for p, body in self.requests if p == path]
 
+    CAPABILITY_ERRORS = {
+        "/api/embed": ("embedding", "input after truncation exceeds maximum context length"),
+        "/api/chat": ("completion", '"{model}" does not support chat'),
+        "/v1/systemone": ("decision", '"{model}" does not support decision'),
+    }
+
     def _answer(self, path, body):
+        needed, message = self.CAPABILITY_ERRORS.get(path, (None, None))
+        if needed and needed not in self.models[body["model"]]:
+            return 400, {"error": message.format(model=body["model"])}
         if path == "/api/show":
             return {"model": body["model"], "capabilities": self.models[body["model"]]}
         if path == "/api/embed":
@@ -418,17 +431,14 @@ class ClientTest(OllamaCase):
         self.assertEqual(client.split_lines(""), [])
 
     def test_the_http_opener_ignores_the_proxy_settings_of_the_environment(self):
-        # urllib reads them when it builds a default opener, and macOS adds the system ones.
-        code = ("import json, sys, urllib.request as r\n"
-                "sys.path.insert(0, sys.argv[1])\n"
-                "import ollama_client\n"
-                "handlers = [h for h in ollama_client._OPENER.handlers if isinstance(h, r.ProxyHandler)]\n"
-                "print(json.dumps([h.proxies for h in handlers]))\n")
-        env = dict(os.environ, http_proxy="http://127.0.0.1:9", https_proxy="http://127.0.0.1:9")
-        out = subprocess.run([sys.executable, "-c", code, str(HARNESS)], capture_output=True, text=True,
-                             env=env, timeout=30, check=True).stdout
+        # urllib reads them when it builds a default opener (at import time of the module), and
+        # macOS adds the system ones: so load a fresh copy of the module with them set.
+        spec = importlib.util.spec_from_file_location("ollama_client_probe", HARNESS / "ollama_client.py")
+        probe = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
+            spec.loader.exec_module(probe)
         # an empty ProxyHandler registers nothing, so no handler may carry a proxy
-        self.assertEqual(json.loads(out), [])
+        self.assertEqual([h for h in probe._OPENER.handlers if isinstance(h, urllib.request.ProxyHandler)], [])
 
     def test_missing_model_is_a_404_with_the_status_as_data(self):
         with self.assertRaises(client.OllamaError) as ctx:
@@ -698,6 +708,36 @@ class EmbedStageTest(OllamaCase):
         proc = self.run_embed(self.rank_setup(), host=f"http://127.0.0.1:{free_port()}")
         self.assert_error_exit(proc, "not reachable")
 
+    def test_a_model_that_cannot_embed_is_an_error_exit(self):
+        proc = self.run_embed(self.rank_setup(), model=DECISION_MODEL)
+        self.assert_error_exit(proc, "HTTP 400 from /api/embed")
+
+    def test_a_text_file_whose_diff_is_binary_is_an_error_not_a_zero(self):
+        self.write_files({**RANK_FILES, "doc.md": "# hello\n"})
+        diff = "diff --git a/doc.md b/doc.md\nindex 1..2 100644\nBinary files a/doc.md and b/doc.md differ\n"
+        proc = self.run_embed(payload(diff, [{"status": "M", "path": "doc.md"}]))
+        self.assert_error_exit(proc, "doc.md", "cannot tell what was added")
+
+    def test_changes_that_add_no_text_are_an_honest_zero(self):
+        self.write_files(RANK_FILES)
+        (self.checkout / "logo.png").write_bytes(b"\x89PNG\0\1\2")
+        (self.checkout / "empty.py").write_text("")
+        cases = {
+            "binary file the walker skips": ("diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n",
+                                             [{"status": "M", "path": "logo.png"}]),
+            "binary deletion": ("diff --git a/gone.bin b/gone.bin\ndeleted file mode 100644\n"
+                                "Binary files a/gone.bin and /dev/null differ\n", [{"status": "D", "path": "gone.bin"}]),
+            "mode only": ("diff --git a/lib1.py b/lib1.py\nold mode 100644\nnew mode 100755\n",
+                          [{"status": "M", "path": "lib1.py"}]),
+            "empty new file": ("diff --git a/empty.py b/empty.py\nnew file mode 100644\nindex 0000000..e69de29\n",
+                               [{"status": "A", "path": "empty.py"}]),
+        }
+        for name, (diff, files) in cases.items():
+            with self.subTest(name):
+                proc = self.run_embed(payload(diff, files))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual((proc.data["findings"], proc.data["metrics"]["chunks_new"]), ([], 0))
+
     def test_model_not_pulled_names_the_pull_command(self):
         proc = self.run_embed(self.rank_setup(), model="not-pulled")
         self.assert_error_exit(proc, "ollama pull not-pulled")
@@ -820,6 +860,21 @@ class JudgeStageTest(OllamaCase):
         self.assertEqual(proc.data["metrics"]["unreadable"], len(bad))
         self.assertEqual(len(self.fake.bodies("/v1/systemone")), 1)
 
+    def test_no_readable_pair_at_all_is_an_error_naming_the_count_and_the_first_reason(self):
+        no_lines = [{k: v for k, v in pair().items() if k != "new_lines"} for _ in range(4)]
+        proc = self.run_judge(no_lines)
+        self.assert_error_exit(proc, "none of the 4 previous findings", "lines missing or malformed")
+        proc = self.run_judge([pair(existing_file="missing.py") for _ in range(5)])
+        self.assert_error_exit(proc, "none of the 5 previous findings", "missing.py: not a file inside the checkout")
+        self.assertEqual(self.fake.bodies("/v1/systemone"), [])
+        self.assertEqual(self.run_judge([pair(), pair(existing_file="missing.py")]).returncode, 0)
+
+    def test_a_lone_carriage_return_does_not_shift_the_line_numbers(self):
+        (self.checkout / "cr.py").write_bytes(b"a\rb\nc\n")  # the embed stage numbers this as 2 lines
+        self.run_judge([pair(new_file="cr.py", new_lines=(2, 2))])
+        state = self.fake.bodies("/v1/systemone")[0]["state"]
+        self.assertIn("lines 2-2, symbol (none)):\n```\nc\n```", state)
+
     def test_a_range_past_the_end_of_the_file_is_clipped_not_dropped(self):
         proc = self.run_judge([pair(new_lines=(2, 99))])
         self.assertEqual(len(proc.data["findings"]), 1)
@@ -857,16 +912,17 @@ class JudgeStageTest(OllamaCase):
         self.assertEqual(self.run_judge([pair()], "--api", "chat", "--min-same-probability", "0.5", model=CHAT_MODEL).returncode, 2)
         self.assertEqual(self.run_judge([pair()], "--min-same-probability", "1.5").returncode, 2)
 
-    def test_http_400_keeps_the_pair_as_too_long_whatever_the_message(self):
-        for error in ("prompt 0 has 15099 tokens; expected 1–2048 (input is never truncated)", "anything"):
-            with self.subTest(error=error):
-                self.fake.decider = lambda body, e=error: (400, {"error": e})
+    def test_http_400_and_413_keep_the_pair_as_too_long_whatever_the_message(self):
+        for status, error in ((400, "prompt 0 has 15099 tokens; expected 1–2048 (input is never truncated)"),
+                              (400, "anything"), (413, "text and schema must not exceed 64 KiB")):
+            with self.subTest(status=status, error=error):
+                self.fake.decider = lambda body, s=status, e=error: (s, {"error": e})
                 proc = self.run_judge([pair()])
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 (kept,) = proc.data["findings"]
                 self.assertTrue(kept["reason"].endswith("; judge: too long"), kept["reason"])
                 self.assertEqual(proc.data["metrics"]["too_long"], 1)
-                self.assertEqual(len(self.fake.bodies("/v1/systemone")), 1, "a 400 is not retried")
+                self.assertEqual(len(self.fake.bodies("/v1/systemone")), 1, "a 400 or 413 is not retried")
                 self.fake.requests.clear()
 
     def test_other_http_errors_are_an_error_exit(self):

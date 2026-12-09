@@ -7,7 +7,8 @@
 Splits the checkout (the current directory) into chunks of one definition each where it can
 (plain-text chunker below, no parser), embeds every chunk with a local Ollama server, marks the
 chunks the PR added or changed (from the unified diff on stdin), and for each of those emits a
-finding for its nearest neighbours by cosine similarity. Nothing leaves the machine.
+finding for its nearest neighbours by cosine similarity. With the default --host nothing leaves
+the machine; --host sends the code wherever it points.
 
 An unreachable server, a model that is not pulled, an HTTP error or a malformed answer is an
 error exit (1, reason on stderr), never zero findings. The stage never pulls a model itself.
@@ -678,6 +679,39 @@ def added_lines(diff: str, changed_files: list[dict[str, Any]]) -> dict[str, set
     return result
 
 
+QUOTED_TAIL_RE = re.compile(r'"(?:[^"\\]|\\.)*"$')
+
+
+def block_path(header: str, known: set[str]) -> str | None:
+    """The changed-files path a `diff --git A B` header names (B, the new side), or None."""
+    quoted = QUOTED_TAIL_RE.search(header)
+    if quoted:
+        path = unquote_c(quoted[0])
+        stripped = path[2:] if PREFIX_RE.match(path) else path
+        return stripped if stripped in known else (path if path in known else None)
+    for path in sorted(known, key=len, reverse=True):
+        if header.endswith(" " + path) or re.search(r" [A-Za-z0-9]/" + re.escape(path) + "$", header):
+            return path
+    return None
+
+
+def binary_changes(diff: str, changed_files: list[dict[str, Any]]) -> set[str]:
+    """Paths whose diff block is `Binary files ... differ` (a real binary, or a text file with
+    the `-diff` gitattribute): git shows no lines for them, so the stage cannot tell what was
+    added. A deletion is not one: nothing was added."""
+    known = {c["path"] for c in changed_files}
+    found: set[str] = set()
+    header = ""
+    for raw in diff.split("\n"):
+        if raw.startswith("diff --git "):
+            header = raw[len("diff --git "):]
+        elif raw.startswith("Binary files ") and not raw.endswith(" and /dev/null differ"):
+            path = block_path(header, known)
+            if path is not None:
+                found.add(path)
+    return found
+
+
 # ------------------------------------------------------------------------- the cache
 
 
@@ -870,6 +904,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                if str(c.get("status", "")).startswith("R") and c.get("old_path")}
 
     files, skipped = walk_files(Path.cwd(), args.ignore)
+    unseen = sorted(binary_changes(case["diff"], case["changed_files"]) & {rel for rel, _ in files})
+    if unseen:
+        raise StageError(f"the diff shows no text for {', '.join(unseen)} (binary, or a `-diff` "
+                         "gitattribute): the stage cannot tell what was added")
     chunks = [chunk for path, text in files for chunk in chunk_file(path, text)]
     if not chunks:
         raise StageError("no source files to embed in the checkout (all ignored, skipped or empty)")

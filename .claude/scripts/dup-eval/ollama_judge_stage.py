@@ -12,7 +12,8 @@ appended to `reason`. A pair it cannot judge is kept, never silently dropped.
 
 No `previous_findings` (the stage used first in an arm) is an error exit, and so is a server
 that is unreachable, a model that is not pulled or lacks the capability `--api` needs, or an
-HTTP error other than the 400 a too-long prompt gets. Nothing leaves the machine.
+HTTP error other than the 400 or 413 a too-long prompt gets. With the default --host nothing
+leaves the machine; --host sends the code wherever it points.
 
 --api decision (default): POST /v1/systemone, the "decision" capability. The model picks a
 label and returns the probability of each, which is where --min-same-probability comes from.
@@ -71,7 +72,9 @@ CHAT_SUFFIX = ('\n\nAnswer with a JSON object: "verdict" is "same" or "different
 CHAT_SEEDS = (42, 43)  # the retry gets a different, fixed seed
 MIN_PAIRS_FOR_GUARD = 3
 REASON_LIMIT = 300
-HTTP_BAD_REQUEST = 400  # what a prompt over the model's context gets
+# What a prompt over the model's limits gets: 400 over the token context, 413 over the request
+# size (64 KiB of text and schema). Decided by the status, never by the error text.
+TOO_LONG_STATUSES = (400, 413)
 
 DEFAULT_PROMPT = """You compare two pieces of code from one repository. The first was added by a \
 pull request; the second already existed.
@@ -90,8 +93,6 @@ Existing code ({existing_file}, lines {existing_lines}, symbol {existing_symbol}
 {existing_code}
 ```
 """
-PLACEHOLDERS = ("question", "new_file", "new_symbol", "new_lines", "new_code",
-                "existing_file", "existing_symbol", "existing_lines", "existing_code")
 REQUIRED_PLACEHOLDERS = ("{new_code}", "{existing_code}")
 
 
@@ -104,6 +105,10 @@ class Malformed(Exception):
         self.p_same = p_same
 
 
+class Unreadable(Exception):
+    """One side of a finding cannot be read; the message says why."""
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome:
     kind: str  # same | different | unjudged | too_long
@@ -114,24 +119,26 @@ class Outcome:
 
 
 def read_side(root: Path, rel: Any, lines: Any, context: int, max_lines: int | None
-              ) -> tuple[str, str, bool] | None:
-    """(code, "start-end" as asked, whether it was cut) for one side of a finding, or None when
-    it cannot be read: not a path inside the checkout, a missing or non-UTF-8 file, lines
+              ) -> tuple[str, str, bool]:
+    """(code, "start-end" as asked, whether it was cut) for one side of a finding. Raises
+    Unreadable for: a path that is not a file inside the checkout, a non-UTF-8 file, lines
     missing or malformed, a start past the end of the file."""
     if (not isinstance(rel, str) or not isinstance(lines, list) or len(lines) != 2
             or not all(isinstance(n, int) and not isinstance(n, bool) for n in lines)
             or not 1 <= lines[0] <= lines[1]):
-        return None
+        raise Unreadable(f"{rel}: lines missing or malformed ({lines!r})")
     root = root.resolve()
     path = (root / rel).resolve()
     if not path.is_relative_to(root) or not path.is_file():
-        return None
+        raise Unreadable(f"{rel}: not a file inside the checkout")
     try:
-        file_lines = client.split_lines(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
-        return None
+        # Bytes, not read_text: universal newlines would turn a lone \r into a line break and
+        # number the lines differently from the embed stage, which splits on \n only.
+        file_lines = client.split_lines(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Unreadable(f"{rel}: cannot read as UTF-8 ({exc.__class__.__name__})") from exc
     if lines[0] > len(file_lines):
-        return None
+        raise Unreadable(f"{rel}: line {lines[0]} is past the end of the file ({len(file_lines)} lines)")
     first = max(1, lines[0] - context)
     picked = file_lines[first - 1:lines[1] + context]  # a slice past the end is clipped
     cut = max_lines is not None and len(picked) > max_lines
@@ -204,8 +211,8 @@ def request_chat(args: argparse.Namespace, prompt: str, attempt: int, bad: str |
 
 def judge_pair(args: argparse.Namespace, prompt: str, tokens: dict[str, float],
                clock: list[float]) -> Outcome:
-    """Ask once, and once more when the answer is malformed. A 400 means the prompt is over
-    the model's context: the pair is kept as "too long". Any other failure propagates."""
+    """Ask once, and once more when the answer is malformed. A 400 or 413 means the prompt is
+    over the model's limits: the pair is kept as "too long". Any other failure propagates."""
     chat = args.api == "chat"
     p_seen: float | None = None
     bad: str | None = None
@@ -214,7 +221,7 @@ def judge_pair(args: argparse.Namespace, prompt: str, tokens: dict[str, float],
         try:
             data = (request_chat if chat else request_decision)(args, prompt, attempt, bad)
         except OllamaError as exc:
-            if exc.status == HTTP_BAD_REQUEST:  # decided by the status code, never by its text
+            if exc.status in TOO_LONG_STATUSES:
                 return Outcome("too_long", "; judge: too long")
             raise
         finally:
@@ -273,16 +280,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     counts = {"dropped": 0, "unreadable": 0, "unjudged_kept": 0, "too_long": 0, "pairs_cut": 0}
     tokens: dict[str, float] = {}
     clock = [0.0]
+    first_unreadable = ""
     for raw in previous:
         if not isinstance(raw, dict) or not isinstance(raw.get("reason"), str):
             raise StageError("a previous finding is not an object with a reason")
-        new = read_side(root, raw.get("new_file"), raw.get("new_lines"), args.context_lines,
-                        args.max_code_lines)
-        old = read_side(root, raw.get("existing_file"), raw.get("existing_lines"), args.context_lines,
-                        args.max_code_lines)
-        if new is None or old is None:
-            log.warning("dropping an unreadable finding: %s -> %s", raw.get("new_file"),
-                        raw.get("existing_file"))
+        try:
+            new = read_side(root, raw.get("new_file"), raw.get("new_lines"), args.context_lines,
+                            args.max_code_lines)
+            old = read_side(root, raw.get("existing_file"), raw.get("existing_lines"),
+                            args.context_lines, args.max_code_lines)
+        except Unreadable as exc:
+            log.warning("dropping an unreadable finding: %s", exc)
+            first_unreadable = first_unreadable or str(exc)
             counts["unreadable"] += 1
             continue
         counts["pairs_cut"] += new[2] or old[2]
@@ -304,6 +313,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                      "reason": raw["reason"] + outcome.suffix})
 
     judgeable = len(previous) - counts["unreadable"]
+    if previous and judgeable == 0:
+        raise StageError(f"none of the {len(previous)} previous findings could be read from the "
+                         f"checkout (first: {first_unreadable}): a filter that read nothing is "
+                         "not a result")
     if judgeable >= MIN_PAIRS_FOR_GUARD and counts["unjudged_kept"] + counts["too_long"] == judgeable:
         raise StageError(f"none of the {judgeable} pairs could be judged ({counts['too_long']} too "
                          f"long, {counts['unjudged_kept']} with no usable answer): a filter that "
