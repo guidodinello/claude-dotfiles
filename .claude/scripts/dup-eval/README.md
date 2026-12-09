@@ -14,11 +14,12 @@ stage commands; they need nothing from the harness but stdin, stdout and the wor
 |---|---|
 | `dup_eval.py` | The harness CLI |
 | `reviewer_stage.py` | Stage: a read-only `claude -p` session reviews the PR |
+| `jscpd_stage.py` | Stage: the copy-paste detector jscpd, filtered to lines the PR added |
 | `demo.py` | Writes a synthetic repository, cases, arms and labels (also the tests' fixture) |
 | `fake_stage.py` | Stage that prints fixed findings, for the demo and the tests |
 
 Plain scripts, Python standard library only, run through the launcher `.claude/scripts/py`.
-Tests: `tests/test_dup_eval.py`.
+Tests: `tests/test_dup_eval.py`, `tests/test_dup_eval_jscpd.py`.
 
 ## Try it
 
@@ -248,3 +249,87 @@ Metrics come from the `claude -p` JSON: `total_cost_usd`, `num_turns`, `duration
 Known difference between machines: `--restricted` skips settings files, not memory. The user's
 `~/.claude/CLAUDE.md` still loads, so arms run on different machines can differ. The checkout's
 own `CLAUDE.md` loads too, which is realistic for a review.
+
+## jscpd stage
+
+```text
+jscpd_stage.py [--min-tokens N] [--min-lines N] [--ignore GLOB]... [--no-default-ignores]
+               [--jscpd CMD...]
+```
+
+Runs [jscpd](https://github.com/kucherenko/jscpd), a token-based clone detector, over the head
+checkout and keeps the clone pairs that concern the pull request. It needs no model and no
+network once jscpd is cached.
+
+**Invocation and requirements.** The default command is `npx --yes jscpd@5.4.3` (`JSCPD_VERSION`
+in the script is the one place to bump). It needs Node 18 or newer, and npm network access the
+first time (then the npm cache). `--jscpd CMD...` replaces the command; it takes the rest of the
+line, so it goes last: `--jscpd npx --yes jscpd@5.4.3`. jscpd runs from a temporary directory,
+not the checkout, with `--config` pointing at an empty file, so the case repository's own
+`.jscpd.json`, `package.json` or `.npmrc` cannot change the arm. It gets `--no-gitignore`
+because the checkout is a `git archive` (tracked files only) and `--reporters json`.
+
+**Errors, never zero findings.** Exit 1 with the reason on stderr when: the command cannot be
+started (Node or the package missing, no network on a cold cache), jscpd exits non-zero, writes
+no report or one that is not the expected JSON, names a file outside the checkout, scanned no
+file (`statistics.total.sources` is 0, for example ignores that cover everything), or the case
+diff does not parse or disagrees with `changed_files`. Exit 2 for a bad argument: a threshold
+below 1 (see below) or an `--ignore` glob with a comma (jscpd splits that option on commas).
+
+**Thresholds.** `--min-tokens` and `--min-lines` are passed to jscpd as given; left out, jscpd's
+own defaults apply (50 tokens, 5 lines). Checked on the demo repository with jscpd 5.4.3:
+
+- `0` is accepted by jscpd but then it reports no clone at all, exit 0. That would read as an arm
+  that found nothing, so the stage refuses 0 for both.
+- `--min-lines N` keeps clones of **more than** N lines: a 2-line helper needs `--min-lines 1`.
+  `--min-tokens N` keeps clones of at least N tokens.
+- Very small values are unreliable. At `--min-tokens 1` jscpd reports 3-token clones as noise and
+  missed a real 10-token pair. At 2 it still pairs the `slugify_title` lines with another helper
+  and so misses `slug`. On the demo repository with `--min-lines 1`: 3 finds `fmt`, `slug`,
+  `tz-rule` and `clamp` (plus 3-token noise); 10 finds `fmt`, `tz-rule` and `clamp`; the defaults
+  (50, 5) find nothing. The one-token constant pair (`tz-const`) is found at no value.
+- `statistics.total.sources`, which is the `files_scanned` metric, counts only files that have at
+  least `--min-tokens` tokens. It is not the number of files on disk, and it falls as the
+  threshold rises.
+
+**Default ignores** (`DEFAULT_IGNORES`): `node_modules`, `vendor`, `dist`, `build`, `out`,
+`target`, `coverage`, `.venv`, `venv` and `__pycache__` folders, and `*.min.js`, `*.min.css`,
+`*.map`, `*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock`,
+`composer.lock`, `Cargo.lock`, `go.sum`. `--ignore GLOB` (repeatable) adds to them;
+`--no-default-ignores` drops the defaults. Globs are matched against the path from the checkout
+root, so `lib/**` and `**/lib/**` both work.
+
+**Which pairs become findings.** The stage reads the added line ranges per file from the case's
+unified diff (`+` lines; a renamed file counts under its new path; deleted and binary files add
+nothing). The parser does not depend on the `a/` `b/` prefix git printed, and it fails closed:
+a diff block for a file `changed_files` does not list, or a changed file the diff does not
+contain, is an error. A clone side is *new* when its line range overlaps an added line.
+
+- one side new: one finding, that side as `new_file` / `new_lines`, the other as `existing_*`;
+- no side new, or both sides the same lines of one file: dropped;
+- **both sides new** (the pull request wrote the same thing twice): two findings, one per
+  orientation, each with a `reason` ending in `(both sides new, mirrored)`. The harness matches
+  on an equal `new_file`, and which copy a cases file calls new is arbitrary, so one orientation
+  would be a coin flip. The price: the orientation that matches nothing is counted as an
+  unmatched finding. Subtract the `mirrored_findings` metric from the unmatched count.
+
+`new_lines` and `existing_lines` are jscpd's full clone ranges, not clipped to the added lines.
+There are no symbols, so scoring on the existing side is by overlapping lines. `reason` reads
+`jscpd clone: T tokens, L lines (format F)`.
+
+**Metrics.** `detector_seconds` (wall time of the jscpd process; on a cold npm cache the first
+case includes the `npx` download), `clone_pairs_total`, `clone_pairs_kept` (pairs, not
+findings), `mirrored_findings`, `files_scanned`.
+
+**Arms-file entry**, one arm per threshold pair for a sweep:
+
+```json
+{"arms": [{"name": "jscpd-10-1", "needs_base": false,
+  "stages": [{"command": ["{py}", "{harness}/jscpd_stage.py", "--min-tokens", "10", "--min-lines", "1"],
+              "timeout": 600}]}]}
+```
+
+Things the stage does not do: it reads no symbols from the clones, so an expected duplicate that
+names only symbols (no `existing_lines`, like `tz-const` in the demo) can never be matched by it,
+so give the cases that this arm should be scored on lines on both sides; and it scans only the
+head tree, so a duplicate whose original sits in a path the ignores cover is missed by design.
