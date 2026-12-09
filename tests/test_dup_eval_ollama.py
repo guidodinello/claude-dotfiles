@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -256,6 +257,19 @@ class OllamaCase(unittest.TestCase):
 
 
 class ChunkerTest(unittest.TestCase):
+    def test_a_long_run_of_spaces_does_not_stall_the_chunker(self):
+        gap = " " * 100_000
+        text = (f"export {gap}x\nconst{gap}1\nfunction{gap}*{gap}-\n"
+                f"class A {{\n  a{gap}x\n  {gap}*{gap}-\n  b{gap}?{gap}<T>{gap}-\n}}\n")
+        started = time.monotonic()
+        embed.chunk_file("a.ts", text)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_spaces_around_a_generator_star_and_member_marks_still_match(self):
+        self.assertEqual(spans("a.ts", "function  *  gen() {\n  yield 1;\n}\n"), [(1, 3, "gen")])
+        text = "class A {\n  * items () {\n    yield 1;\n  }\n  pick ? <T> (x: T) {\n    return x;\n  }\n}\n"
+        self.assertEqual([symbol for _, _, symbol in spans("a.ts", text)], ["A.items", "A.pick"])
+
     def test_short_arrow_function_assigned_to_a_const(self):
         self.assertEqual(spans("a.ts", "export const toSlug = (s: string) => s.trim().toLowerCase();\n"),
                          [(1, 1, "toSlug")])
@@ -557,6 +571,27 @@ class EmbedStageTest(OllamaCase):
         (request,) = self.fake.bodies("/api/embed")
         self.assertEqual(request["input"], ['def old_b():\n    return "B"  # edited'])
         self.assertEqual(proc.data["metrics"]["chunks_embedded"], 1)
+
+    def test_more_chunks_than_the_limit_is_an_error_exit_before_any_embedding(self):
+        proc = self.run_embed(self.rank_setup(), "--max-chunks", "4")
+        self.assert_error_exit(proc, "5 chunks, over --max-chunks 4", "--ignore")
+        self.assertEqual(self.fake.bodies("/api/embed"), [])
+        self.assertEqual(self.run_embed(self.rank_setup(), "--max-chunks", "5").returncode, 0)
+        self.assertEqual(self.run_embed(self.rank_setup(), "--max-chunks", "0").returncode, 2)
+
+    def test_a_file_over_the_size_limit_is_skipped_without_being_read(self):
+        self.write_files({"ok.py": "x = 1\n"})
+        (self.checkout / "big.py").write_bytes(b"x = 1\n" * (embed.MAX_FILE_BYTES // 6 + 1))
+        read = Path.read_bytes
+        seen = []
+
+        def spy(path):
+            seen.append(path.name)
+            return read(path)
+        with mock.patch.object(Path, "read_bytes", spy):
+            files, skipped = embed.walk_files(self.checkout, [])
+        self.assertEqual(([rel for rel, _ in files], skipped), (["ok.py"], 1))
+        self.assertEqual(seen, ["ok.py"])
 
     def test_prefix_goes_in_front_of_every_embedded_chunk(self):
         self.run_embed(self.rank_setup(), "--prefix", "task: x | query: ")
@@ -864,6 +899,14 @@ class JudgeStageTest(OllamaCase):
                 self.fake.decider = lambda body: {"answers": {"dup": {"choice": "same", "probabilities": {"same": same}}}}
                 (kept,) = self.run_judge([pair()]).data["findings"]
                 self.assertIn("judge: unjudged", kept["reason"])
+
+    def test_a_side_in_a_file_over_the_size_limit_is_unreadable(self):
+        (self.checkout / "big.py").write_bytes(b"x = 1\n" * (client.MAX_FILE_BYTES // 6 + 1))
+        proc = self.run_judge([pair(), pair(existing_file="big.py")])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((len(proc.data["findings"]), proc.data["metrics"]["unreadable"]), (1, 1))
+        with self.assertRaisesRegex(judge.Unreadable, "big.py: over 256 KB, not read"):
+            judge.read_side(self.checkout, "big.py", [1, 2], 0, None)
 
     def test_unreadable_findings_are_dropped_and_counted_without_asking_the_model(self):
         (self.checkout / "latin.py").write_bytes("x = '\xe9'\n".encode("latin-1"))

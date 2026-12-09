@@ -17,6 +17,7 @@ from typing import Any
 
 DEFAULT_HOST = "http://localhost:11434"
 ERROR_TEXT_LIMIT = 300
+MAX_FILE_BYTES = 256 * 1024  # a bigger file is not source a stage should read
 
 log = logging.getLogger("ollama")
 

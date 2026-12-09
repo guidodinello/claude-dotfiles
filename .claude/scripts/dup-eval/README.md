@@ -476,6 +476,11 @@ Metrics: `chunks_total`, `chunks_embedded` (computed now), `chunks_cached`, `chu
 `pairs_emitted` (findings, mirrored ones included), `mirrored_findings`, `embed_seconds`,
 `files_skipped` (files skipped one by one; files inside a skipped folder are not counted).
 
+Limits on what it will take in: a file over 256 KB is skipped without being read, and a
+checkout that gives more than `--max-chunks` chunks (default 50,000) is an error exit, since
+the comparison holds one vector per chunk in memory. Narrow the checkout with `--ignore` or
+raise the limit. The judge stage reports a side in a file over 256 KB as unreadable.
+
 ### Judge stage
 
 It needs `previous_findings` (an earlier stage's candidates); without them it is an error exit.
