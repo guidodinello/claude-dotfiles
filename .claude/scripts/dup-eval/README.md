@@ -39,13 +39,19 @@ dup_eval.py --cases F --arms F --out DIR [--runs N] [--case ID]... [--arm NAME].
 ```
 
 Exit status 0 when the run finished (a failed stage is data), 2 when a file or argument is
-invalid; the message names the case, arm or label and the field.
+invalid (the message names the case, arm or label and the field) or when there is nothing to
+evaluate: no case with a `base_sha`, no case, or no arm. A `0 / 0` table would look like a real
+result, so that case fails closed. Progress, warnings and errors go to stderr through `logging`;
+the summary is the only thing on stdout.
 
 `--out` is refused when it is inside this repo, inside the clone of any case, under a temp
-directory, or an existing non-empty directory. Outputs are results, so they belong somewhere
+directory (including `/dev/shm`), or an existing non-empty directory. Outputs are results, so they belong somewhere
 that survives a reboot. `--allow-temp-out` lifts the temp rule and is for tests and demos only.
 
-SIGTERM and Ctrl-C stop the stage process group and delete the checkout before exiting.
+SIGTERM, SIGHUP (a dropped terminal) and Ctrl-C stop the stage process group and delete the
+checkout before exiting. `results.json` and `summary.md` are written even then, with
+`"complete": false` and an "Incomplete" line, so the runs that finished (each one a paid model
+call) stay scorable. A rerun starts from scratch into a new `--out`; there is no resume.
 
 ## Cases file
 
@@ -73,8 +79,8 @@ SIGTERM and Ctrl-C stop the stage process group and delete the checkout before e
 - `expected[].id` is unique within the case. `new_file` and `existing_file` are required,
   relative posix paths that exist in the head tree (a typo fails loudly rather than reading as
   "missed" forever). `kind` is one of `helper`, `constant`, `type`, `schema`, `test-helper`,
-  `rule`. The existing side needs `existing_symbol` or `existing_lines`; for a `rule`, which has
-  no symbol, that means lines. Lines are `[start, end]`, 1-based, inclusive.
+  `rule`. The existing side needs `existing_symbol` or `existing_lines`; a `rule` has no symbol
+  to match on, so it always needs `existing_lines`. Lines are `[start, end]`, 1-based, inclusive.
 - `outside_diff` (true, false, or absent/null) says whether the original lies outside the PR
   diff. The harness copies it and `kind` into `results.json` and splits the summary by it.
 - A `null` symbol or lines value means the same as a missing key, in cases and in findings.
@@ -93,8 +99,9 @@ The history an arm needs comes from the harness on stdin: the PR diff
 (`git diff base...head`) and the changed files. An arm with `"needs_base": true` also gets the
 base tree in `base_dir`.
 
-Limits: no submodules; LFS files stay pointers; `export-ignore` paths are missing; tar members
-that would leave the tree (links) are skipped.
+Limits: no submodules; LFS files stay pointers; tar members that would leave the tree (links)
+are skipped. `export-ignore` paths are missing from the archive: when an expected path is, the
+run is an error (naming the path) rather than a silent miss.
 
 ## Arms file and stage protocol
 
@@ -188,13 +195,14 @@ for the case is an error; an unknown arm or case is ignored with a warning.
 
 ## Results
 
-- `results.json`: `runs_per_case`, `cases_skipped`, and per arm and case the runs (`status`,
+- `results.json`: `runs_per_case`, `complete`, `cases_skipped`, and per arm and case the runs (`status`,
   `error`, wall seconds, per-stage `metrics`, `caught_deterministic`, `caught_adjudicated`,
   `missed`, `redundant`, `unmatched` with its label) and, per expected id, `caught_deterministic`,
   `caught_adjudicated`, `ok_runs`, `errors`, `kind`, `outside_diff`. Per arm, `totals` including
   the summed `metrics` and `by_outside_diff`.
-- Errored runs are excluded from caught, expected and missed; they only count in the errors
-  column, so a crashing arm never looks like one that misses.
+- Errored runs are excluded from caught, expected and missed, so a crashing arm never looks like
+  one that misses. They count in the errors column, and their wall time and metrics still count
+  in the totals, because that was spent.
 - `summary.md` (also printed): one row per arm, with caught over expected, adjudicated catches,
   unmatched real, false and unlabelled, errors, wall time and one column per metric. A second
   table splits caught over expected by `outside_diff` (true, false, absent). With `--runs N > 1`

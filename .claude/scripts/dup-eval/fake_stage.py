@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """A stand-in stage for the demo and the tests: prints fixed findings chosen by --mode.
 
-    fake_stage.py --mode demo|empty|echo-previous|abspath|flaky|fail|sleep|notjson|badfinding|badmetrics
+    fake_stage.py --mode demo|empty|echo-previous|abspath|flaky|hang-second|fail|sleep|notjson|badfinding|badmetrics
                   [--dump FILE] [--pidfile FILE] [--state FILE]
 
 --dump writes the stdin payload plus what the stage sees (cwd, a .git check, the files) to FILE;
 --state is the marker file `flaky` uses to fail on its first run only.
 
-It reads the case JSON on stdin like any stage, and never looks at anything else.
+It reads the case JSON on stdin like any stage. Two options exist for the tests only: --dump
+records what the stage can see (its cwd, whether there is a .git, the file tree), and `flaky`
+keeps a marker file (--state) to fail on its first run, `hang-second` to answer on its first run
+and sleep on the next.
 """
 
 import argparse
@@ -54,7 +57,7 @@ DEMO_METRICS = {"total_cost_usd": 0.0125, "num_turns": 3}
 BAD_FINDING = {"new_file": "app/report.py", "reason": "no existing_file"}
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--mode", required=True)
     p.add_argument("--dump")
@@ -85,6 +88,16 @@ def main():
         out = {"findings": [{"new_file": f"{root}/app/report.py", "new_symbol": "format_date",
                              "existing_file": f"{root}/./lib/dates.py", "existing_symbol": "format_day",
                              "reason": "absolute paths under the checkout"}]}
+    elif mode == "hang-second":
+        if not os.path.exists(args.state):
+            open(args.state, "w").close()
+            out = {"findings": DEMO_FINDINGS, "metrics": DEMO_METRICS}
+        else:
+            if args.pidfile:
+                with open(args.pidfile, "w") as fh:
+                    fh.write(str(os.getpid()))
+            time.sleep(60)
+            out = {"findings": []}
     elif mode == "fail":
         print("fake stage failing on purpose", file=sys.stderr)
         sys.exit(1)

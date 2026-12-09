@@ -4,9 +4,12 @@ Run: python3 -m unittest discover -s tests
 
 The fixture is the synthetic repository demo.py writes (two commits, the second repeats code
 from the first). Stages are the fake stage or a fake `claude` on PATH: no network, no model.
-Every harness run passes --allow-temp-out because the tests write under the temp dir."""
+Every harness run passes --allow-temp-out because the tests write under the temp dir, except
+the one that checks the refusal."""
 
+import ast
 import copy
+import importlib.util
 import json
 import os
 import shutil
@@ -18,16 +21,25 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HARNESS = REPO_ROOT / ".claude" / "scripts" / "dup-eval"
-# demo.py imports its siblings by name, so the folder has to be importable. This repo has no
-# package to install these scripts from.
-sys.path.insert(0, str(HARNESS))
 
-import demo  # noqa: E402
-import dup_eval  # noqa: E402
 
+def load_script(name):
+    """Import a script from the harness folder by path: it is not a package, so it is not on sys.path."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, HARNESS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # demo.py finds dup_eval here instead of loading a second copy
+    spec.loader.exec_module(module)
+    return module
+
+
+dup_eval = load_script("dup_eval")
+demo = load_script("demo")
 FAKE_STAGE = HARNESS / "fake_stage.py"
 REVIEWER = HARNESS / "reviewer_stage.py"
 
@@ -130,6 +142,7 @@ class ScoringTest(HarnessCase):
     def test_demo_run_with_labels_reports_each_outcome(self):
         proc = self.ok(self.fx["cases"], self.fx["arms"], "--labels", str(self.fx["labels"]))
         run = self.runs_of(proc.results)[0]
+        self.assertTrue(proc.results["complete"])
         self.assertEqual(run["status"], "ok")
         self.assertEqual(run["caught_deterministic"], ["fmt", "slug", "tz-const"])
         self.assertEqual(run["caught_adjudicated"], ["tz-rule"])
@@ -168,7 +181,8 @@ class ScoringTest(HarnessCase):
 
     def test_summary_prints_to_stdout_and_matches_the_file(self):
         proc = self.ok(self.fx["cases"], self.fx["arms"])
-        self.assertEqual(proc.stdout, proc.summary)
+        self.assertEqual(proc.stdout, proc.summary)  # nothing but the summary on stdout
+        self.assertIn("fake / demo-pr / run 1: ok", proc.stderr)  # progress goes to stderr
 
     def test_runs_table_counts_catches_per_expected_duplicate(self):
         arms = self.arms_file([fake("flaky", "--state", str(self.tmp / "state")), ])
@@ -381,6 +395,28 @@ class StageErrorTest(HarnessCase):
                 proc = self.ok(self.fx["cases"], self.arms_file([fake(mode)]), out=out)
                 self.assert_error_run(proc, why)
 
+    def test_a_failure_writing_the_runs_files_is_an_error_run_not_a_traceback(self):
+        out = self.tmp / "raw-out"
+        (out / "raw/fake/demo-pr/run-1/stage-1.stdout").mkdir(parents=True)  # makes the write fail
+        arm = {"name": "fake", "needs_base": False, "stages": [{"command": fake("empty"), "timeout": 60}]}
+        with mock.patch.object(tempfile, "tempdir", str(self.scratch)):
+            record, findings = dup_eval.execute_run(self.fx["case"], arm, 1, self.tmp, out)
+        self.assertEqual(record["status"], "error")
+        self.assertIn("writing the run's files", record["error"])
+        self.assertIsNone(findings)
+        self.assert_no_checkout_left()
+
+    def test_an_expected_path_dropped_by_export_ignore_is_an_error_not_a_miss(self):
+        fx = demo.build(self.tmp / "fx-ignore")
+        (fx["repo"] / ".gitattributes").write_text("lib/rules.py export-ignore\n")
+        demo.run_git(fx["repo"], "add", "-A")
+        demo.run_git(fx["repo"], "commit", "-q", "-m", "ignore")
+        head = demo.run_git(fx["repo"], "rev-parse", "HEAD")
+        cases = self.cases_file(lambda c: c.update(repo=str(fx["repo"]), base_sha=fx["base_sha"], head_sha=head))
+        proc = self.ok(cases, self.arms_file([fake("demo")]))
+        self.assert_error_run(proc, "lib/rules.py is missing from the checkout (export-ignore")
+        self.assertFalse((proc.out / "raw/fake/demo-pr/run-1/stage-1.stdout").exists())  # no stage was paid for
+
     def test_a_failing_first_stage_skips_the_second(self):
         proc = self.ok(self.fx["cases"], self.arms_file([fake("fail"), fake("echo-previous")]))
         self.assertIn("stage 1", self.runs_of(proc.results)[0]["error"])
@@ -472,6 +508,13 @@ class StageInputTest(HarnessCase):
         row = next(line for line in proc.summary.splitlines() if line.startswith("| fake |"))
         self.assertTrue(row.endswith("| 6 | 14 | 0.025 |"), row)
 
+    def test_errored_runs_still_count_their_wall_time_and_metrics(self):
+        proc = self.ok(self.fx["cases"], self.arms_file([fake("demo"), fake("fail")]))
+        totals = proc.results["arms"]["fake"]["totals"]
+        self.assertEqual((totals["errors"], totals["expected"], totals["caught_deterministic"]), (1, 0, 0))
+        self.assertEqual(totals["metrics"], {"total_cost_usd": 0.0125, "num_turns": 3})  # stage 1 was paid for
+        self.assertGreater(totals["wall_seconds"], 0)
+
     def test_raw_output_of_every_stage_is_kept(self):
         proc = self.ok(self.fx["cases"], self.arms_file([fake("demo"), fake("echo-previous")]))
         for j in (1, 2):
@@ -489,11 +532,12 @@ class CloneUntouchedTest(HarnessCase):
                 self.assertEqual(snapshot(self.fx["repo"]), before)
                 self.assert_no_checkout_left()
 
-    def test_sigterm_kills_the_stage_and_removes_the_checkout(self):
+    def interrupted_run(self, sig, mode, *stage_args, harness_args=()):
+        """Start the harness on a stage that hangs, send `sig` once it runs; returns the out dir."""
         pidfile = self.tmp / "pid"
+        arms = self.arms_file([fake(mode, "--pidfile", str(pidfile), *stage_args)])
         cmd = [sys.executable, str(HARNESS / "dup_eval.py"), "--cases", str(self.fx["cases"]),
-               "--arms", str(self.arms_file([fake("sleep", "--pidfile", str(pidfile))])),
-               "--out", str(self.tmp / "out"), "--allow-temp-out"]
+               "--arms", str(arms), "--out", str(self.tmp / "out"), "--allow-temp-out", *harness_args]
         proc = subprocess.Popen(cmd, env=dict(os.environ, TMPDIR=str(self.scratch)),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -503,7 +547,7 @@ class CloneUntouchedTest(HarnessCase):
             self.assertTrue(pidfile.exists(), "the stage never started")
             self.assertTrue(any(self.scratch.iterdir()), "no checkout while the stage runs")
             stage_pid = int(pidfile.read_text())
-            proc.send_signal(signal.SIGTERM)
+            proc.send_signal(sig)
             self.assertNotEqual(proc.wait(timeout=30), 0)
         finally:
             if proc.poll() is None:
@@ -518,6 +562,24 @@ class CloneUntouchedTest(HarnessCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(stage_pid, 0)
         self.assert_no_checkout_left()
+        return self.tmp / "out"
+
+    def test_sigterm_kills_the_stage_and_removes_the_checkout(self):
+        self.interrupted_run(signal.SIGTERM, "sleep")
+
+    def test_sighup_kills_the_stage_and_removes_the_checkout(self):
+        # a dropped terminal sends SIGHUP; the stage runs in its own session, so it would be orphaned
+        self.interrupted_run(signal.SIGHUP, "sleep")
+
+    def test_an_interrupted_run_still_writes_the_runs_that_finished(self):
+        out = self.interrupted_run(signal.SIGTERM, "hang-second", "--state", str(self.tmp / "state"),
+                                   harness_args=["--runs", "2"])
+        results = json.loads((out / "results.json").read_text())
+        self.assertFalse(results["complete"])
+        runs = self.runs_of(results)
+        self.assertEqual([r["status"] for r in runs], ["ok"])
+        self.assertEqual(runs[0]["caught_deterministic"], ["fmt", "slug", "tz-const"])
+        self.assertIn("Incomplete", (out / "summary.md").read_text())
 
 
 class ValidationTest(HarnessCase):
@@ -549,6 +611,8 @@ class ValidationTest(HarnessCase):
             (lambda c: c["expected"][1].update(existing_file="/abs.py"), "field expected[1].existing_file"),
             (drop_evidence, "case demo-pr: field expected[0]: the existing side needs"),
             (lambda c: c["expected"][0].update(kind="widget"), "field expected[0].kind"),
+            (lambda c: c["expected"][3].update(existing_symbol="display_timezone", existing_lines=None),
+             "field expected[3].existing_lines: a rule has no symbol"),
             (lambda c: c["expected"][0].update(existing_lines=[5, 2]), "field expected[0].existing_lines"),
             (lambda c: c["expected"][0].update(new_symbol=3), "field expected[0].new_symbol"),
             (lambda c: c["expected"][1].update(id="fmt"), "field expected[1].id: duplicate"),
@@ -614,6 +678,24 @@ class ValidationTest(HarnessCase):
         self.assert_refused(proc, "is inside this repo")
         self.assertFalse(out.exists())
 
+    def test_out_under_dev_shm_is_refused(self):
+        out = Path("/dev/shm/dup-eval-test-out")
+        proc = self.harness(self.fx["cases"], self.fx["arms"], out=out, allow_temp=False)
+        self.assert_refused(proc, "is under a temp directory")
+        self.assertFalse(out.exists())
+
+    def test_nothing_to_evaluate_exits_non_zero_and_writes_nothing(self):
+        no_cases, no_arms = self.write("c.json", {"cases": []}), self.write("a.json", {"arms": []})
+        runs = (("only-skipped", self.cases_file(lambda c: c.pop("base_sha")), self.fx["arms"]),
+                ("no-cases", no_cases, self.fx["arms"]), ("no-arms", self.fx["cases"], no_arms))
+        for label, cases, arms in runs:
+            with self.subTest(label):
+                out = self.tmp / f"out-{label}"
+                proc = self.harness(cases, arms, out=out)
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("nothing to evaluate", proc.stderr)
+                self.assertFalse(out.exists())
+
     def test_out_under_a_temp_dir_is_refused_without_the_flag(self):
         # scratch is the harness's own temp root (TMPDIR), so this holds wherever the runner's TMPDIR is
         proc = self.harness(self.fx["cases"], self.fx["arms"], out=self.scratch / "out", allow_temp=False)
@@ -634,6 +716,23 @@ class ValidationTest(HarnessCase):
         broken.write_text("{")
         proc = self.harness(broken, self.fx["arms"], out=self.tmp / "out2")
         self.assert_refused(proc, "is not valid JSON")
+
+
+class AnnotationTest(unittest.TestCase):
+    def test_every_function_in_the_scripts_is_annotated(self):
+        """.claude/rules/python.md: annotate parameters and return types."""
+        missing = []
+        for path in sorted(HARNESS.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                args = node.args
+                params = [*args.posonlyargs, *args.args, *args.kwonlyargs,
+                          *[a for a in (args.vararg, args.kwarg) if a]]
+                if node.returns is None or any(a.annotation is None for a in params
+                                               if a.arg not in ("self", "cls")):
+                    missing.append(f"{path.name}:{node.lineno} {node.name}")
+        self.assertEqual(missing, [])
 
 
 class ReviewerStageTest(HarnessCase):
@@ -775,6 +874,18 @@ print(json.dumps(envelope))
         # the diff is inserted as is: its own {checkout}, {other} and {diff} are not filled again
         self.assertIn("+x = {checkout} {other} {diff}", sent)
         self.assertEqual(sent.count(str(self.workdir)), 1)
+
+    def test_scripts_run_under_python_isolated_mode(self):
+        # `py -I script.py` is how the repo runs Python; -I leaves the script's folder off sys.path
+        proc = subprocess.run([sys.executable, "-I", str(REVIEWER), "--prompt", str(self.prompt),
+                               "--model", "haiku", "--effort", "low"], input=json.dumps(self.case),
+                              capture_output=True, text=True, cwd=self.workdir, env=self.env(), timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(json.loads(proc.stdout)["findings"]), 1)
+        proc = subprocess.run([sys.executable, "-I", str(HARNESS / "demo.py"), str(self.tmp / "demo-i")],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((self.tmp / "demo-i" / "cases.json").exists())
 
     def test_only_the_output_contract_is_appended(self):
         self.assertEqual(self.stage().returncode, 0)

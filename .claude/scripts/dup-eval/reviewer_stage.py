@@ -15,13 +15,30 @@ diff, stays as it is (this is why it is not str.format).
 """
 
 import argparse
+import importlib.util
 import json
+import logging
 import re
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
-from dup_eval import FINDING_FIELDS
+
+def load_sibling(name: str) -> ModuleType:
+    """Import a module that sits next to this file. `py -I` leaves this folder off sys.path,
+    so a plain `import` would fail there."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+FINDING_FIELDS: set[str] = load_sibling("dup_eval").FINDING_FIELDS
 
 PLACEHOLDER_RE = re.compile(r"\{(diff|changed_files|base_sha|head_sha|checkout)\}")
 FENCE_RE = re.compile(r"```json[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL)
@@ -71,12 +88,12 @@ class StageError(Exception):
     """The reviewer run failed; the message goes to stderr."""
 
 
-def fill(template, values):
+def fill(template: str, values: dict[str, str]) -> str:
     """One pass over the template: inserted text is never rescanned."""
     return PLACEHOLDER_RE.sub(lambda m: values[m[1]], template)
 
 
-def build_prompt(template, case):
+def build_prompt(template: str, case: dict[str, Any]) -> str:
     if "{diff}" not in template:
         raise StageError("prompt has no {diff} placeholder")
     changed = "\n".join(f"{c['status']} {c['path']}" for c in case["changed_files"])
@@ -85,7 +102,8 @@ def build_prompt(template, case):
     return fill(template, values) + CONTRACT
 
 
-def claude_command(claude, model, effort, case, extra_dirs):
+def claude_command(claude: str, model: str, effort: str, case: dict[str, Any],
+                   extra_dirs: list[str]) -> list[str]:
     cmd = [claude, "-p", "--model", model, "--effort", effort, *READ_ONLY_FLAGS]
     for directory in [case.get("base_dir"), *extra_dirs]:
         if directory:
@@ -93,7 +111,7 @@ def claude_command(claude, model, effort, case, extra_dirs):
     return cmd
 
 
-def last_findings_block(text):
+def last_findings_block(text: str) -> list[Any] | None:
     """The last json fence whose content is an object with a list `findings`, else None."""
     for body in reversed(FENCE_RE.findall(text)):
         try:
@@ -105,8 +123,8 @@ def last_findings_block(text):
     return None
 
 
-def metrics_of(answer):
-    metrics = {}
+def metrics_of(answer: dict[str, Any]) -> dict[str, float]:
+    metrics: dict[str, float] = {}
     for name in TOP_LEVEL_METRICS:
         value = answer.get(name)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -120,7 +138,7 @@ def metrics_of(answer):
     return metrics
 
 
-def review(args, case):
+def review(args: argparse.Namespace, case: dict[str, Any]) -> dict[str, Any]:
     template = Path(args.prompt).read_text(encoding="utf-8")
     prompt = build_prompt(template, case)
     cmd = claude_command(args.claude, args.model, args.effort, case, args.add_dir)
@@ -148,7 +166,8 @@ def review(args, case):
     return {"findings": kept, "metrics": metrics_of(answer)}
 
 
-def main():
+def main() -> None:
+    logging.basicConfig(stream=sys.stderr, format="%(name)s: %(message)s")
     p = argparse.ArgumentParser()
     p.add_argument("--prompt", required=True)
     p.add_argument("--model", required=True)
@@ -160,7 +179,7 @@ def main():
         case = json.load(sys.stdin)["case"]
         print(json.dumps(review(args, case)))
     except StageError as exc:
-        print(f"reviewer_stage: {exc}", file=sys.stderr)
+        logging.getLogger("reviewer_stage").error("%s", exc)
         sys.exit(1)
 
 
