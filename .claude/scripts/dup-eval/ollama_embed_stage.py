@@ -2,7 +2,7 @@
 """Stage for dup_eval.py, candidate generator: nearest neighbours over local embeddings.
 
     ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
-                          [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+                          [--prefix TEXT] [--host URL] [--ignore GLOB]... [--allow-temp-cache]
 
 Splits the checkout (the current directory) into chunks of one definition each where it can
 (plain-text chunker below, no parser), embeds every chunk with a local Ollama server, marks the
@@ -815,18 +815,19 @@ def normalised(vector: list[float]) -> list[float]:
     return [x / norm for x in vector]
 
 
-def vectors_for(chunks: list[Chunk], keys: list[str], args: argparse.Namespace,
+def vectors_for(texts: list[str], keys: list[str], args: argparse.Namespace,
                 cache: Path) -> tuple[list[list[float]], int, int, float]:
-    """(normalised vector per chunk, chunks embedded now, chunks read from cache, seconds)."""
+    """(normalised vector per text, texts embedded now, texts read from cache, seconds).
+    `texts` are sent as given and `keys` are their cache keys, in the same order."""
     by_key: dict[str, list[float]] = {}
     cached = 0
     missing: dict[str, str] = {}  # key -> text, in chunk order, one entry per distinct text
-    for chunk, key in zip(chunks, keys):
+    for text, key in zip(texts, keys):
         if (vector := read_cached(cache, args.model, key)) is not None:
             by_key[key] = vector
             cached += 1
         else:
-            missing.setdefault(key, chunk.text)
+            missing.setdefault(key, text)
     started = time.monotonic()
     todo = list(missing.items())
     for i in range(0, len(todo), BATCH_SIZE):
@@ -838,7 +839,7 @@ def vectors_for(chunks: list[Chunk], keys: list[str], args: argparse.Namespace,
     dims = {len(v) for v in by_key.values()}
     if len(dims) != 1:
         raise OllamaError(f"embeddings of different sizes {sorted(dims)}: the cache and the server disagree")
-    return [normalised(by_key[key]) for key in keys], len(chunks) - cached, cached, seconds
+    return [normalised(by_key[key]) for key in keys], len(texts) - cached, cached, seconds
 
 
 # ------------------------------------------------------------------------------ search
@@ -911,8 +912,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     chunks = [chunk for path, text in files for chunk in chunk_file(path, text)]
     if not chunks:
         raise StageError("no source files to embed in the checkout (all ignored, skipped or empty)")
-    keys = [cache_key(args.model, c.text) for c in chunks]
-    vectors, embedded, cached, seconds = vectors_for(chunks, keys, args, cache)
+    # The prefix is part of the embedded text, so it is part of the key: a vector made with one
+    # prefix never answers for another, or for none.
+    texts = [args.prefix + c.text for c in chunks]
+    keys = [cache_key(args.model, text) for text in texts]
+    vectors, embedded, cached, seconds = vectors_for(texts, keys, args, cache)
 
     pairs, new, mirrored_findings = find_pairs(chunks, keys, vectors, added, renamed,
                                                args.top_k, args.min_similarity)
@@ -934,6 +938,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="neighbours per new chunk (tune per model)")
     p.add_argument("--min-similarity", type=float, default=DEFAULT_MIN_SIMILARITY,
                    help="lowest cosine to emit (tune per model)")
+    p.add_argument("--prefix", default="",
+                   help="task instruction put in front of every chunk before embedding, for models "
+                        "trained with one (Ollama does not add it)")
     p.add_argument("--host", default=client.DEFAULT_HOST)
     p.add_argument("--ignore", action="append", default=[], help="glob on the relative path (repeatable)")
     p.add_argument("--allow-temp-cache", action="store_true", help="allow --cache under a temp dir (tests)")

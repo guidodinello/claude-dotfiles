@@ -558,6 +558,24 @@ class EmbedStageTest(OllamaCase):
         self.assertEqual(request["input"], ['def old_b():\n    return "B"  # edited'])
         self.assertEqual(proc.data["metrics"]["chunks_embedded"], 1)
 
+    def test_prefix_goes_in_front_of_every_embedded_chunk(self):
+        self.run_embed(self.rank_setup(), "--prefix", "task: x | query: ")
+        (request,) = self.fake.bodies("/api/embed")
+        self.assertEqual(len(request["input"]), 5)
+        self.assertTrue(all(t.startswith("task: x | query: def ") for t in request["input"]),
+                        request["input"])
+
+    def test_cache_is_keyed_by_prefix(self):
+        data = self.rank_setup()
+        self.run_embed(data)
+        self.fake.requests.clear()
+        self.run_embed(data, "--prefix", "p: ")
+        self.assertEqual(len(self.fake.bodies("/api/embed")[0]["input"]), 5)
+        self.fake.requests.clear()
+        self.run_embed(data, "--prefix", "p: ")
+        self.run_embed(data)
+        self.assertEqual(self.fake.bodies("/api/embed"), [])
+
     def test_cache_is_keyed_by_model_and_the_name_is_not_in_a_path(self):
         self.fake.models["other-embed"] = ["embedding"]
         data = self.rank_setup()
