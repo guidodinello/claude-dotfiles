@@ -2,9 +2,9 @@
 Run: python3 -m unittest discover -s tests
 
 No node and no network: the detector is a fake Python script passed with `--jscpd`, which
-writes a fixed report the way jscpd 5.4.3 does (absolute file names, a `duplicates` list and
-`statistics.total.sources`, checked against a real run in the PR that added the stage) or
-misbehaves on command. The end-to-end test runs the real harness on the synthetic demo repo."""
+writes a fixed report the way jscpd 5.4.3 does (file names relative to the scan root, a
+`duplicates` list and `statistics.total.sources`, checked against a real run in the PR that added
+the stage) or misbehaves on command. The end-to-end test runs the real harness on the synthetic demo repo."""
 
 import json
 import os
@@ -20,16 +20,40 @@ jscpd_stage = load_script("jscpd_stage")
 STAGE = HARNESS / "jscpd_stage.py"
 
 # The fake detector. argv[1] is the scan target, like jscpd's positional path. It records its
-# argv and cwd, then acts by FAKE_JSCPD_MODE: ok (report with names joined to the target),
-# verbatim (report file copied as is), exit3, noreport, notjson.
+# argv and cwd, then acts by FAKE_JSCPD_MODE: ok (the report as is; FAKE_JSCPD_PREFIX, when set,
+# is joined to the names), verbatim (report file copied as is), scan (like ok, but
+# `statistics.total.sources` is the number of files under the target that the --ignore globs
+# leave, matched the way jscpd 5.4.3 does: against the whole path of the file when the target is
+# absolute, against the path below the scan root when it is relative), exit3, noreport, notjson.
 FAKE_JSCPD = r"""
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 
 argv = sys.argv[1:]
-Path(os.environ["FAKE_JSCPD_LOG"]).write_text(json.dumps({"argv": argv, "cwd": os.getcwd()}))
+Path(os.environ["FAKE_JSCPD_LOG"]).write_text(json.dumps(
+    {"argv": argv, "cwd": os.getcwd(), "target_real": os.path.realpath(argv[0])}))
 mode = os.environ.get("FAKE_JSCPD_MODE", "ok")
 out = Path(argv[argv.index("--output") + 1])
+
+
+def glob_regex(glob):
+    parts, i = [], 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            parts.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        else:
+            parts.append(re.escape(glob[i]))
+            i += 1
+    return re.compile("^" + "".join(parts) + "$")
+
+
 if mode == "exit3":
     print("fake jscpd: boom", file=sys.stderr)
     sys.exit(3)
@@ -39,11 +63,22 @@ if mode == "notjson":
     (out / "jscpd-report.json").write_text("not json")
     sys.exit(0)
 report = json.loads(Path(os.environ["FAKE_JSCPD_REPORT"]).read_text())
-if mode == "ok":
-    prefix = os.environ.get("FAKE_JSCPD_PREFIX", argv[0])
+if mode in ("ok", "scan"):
+    prefix = os.environ.get("FAKE_JSCPD_PREFIX", "")
     for dup in report["duplicates"]:
         for side in ("firstFile", "secondFile"):
             dup[side]["name"] = os.path.join(prefix, dup[side]["name"])
+if mode == "scan":
+    target = argv[0]
+    ignores = [glob_regex(argv[i + 1]) for i, a in enumerate(argv) if a == "--ignore"]
+    kept = 0
+    for dirpath, _, files in os.walk(target):
+        for name in files:
+            shown = os.path.join(dirpath, name)
+            if not os.path.isabs(target):
+                shown = os.path.relpath(shown, target)
+            kept += not any(rx.match(shown) for rx in ignores)
+    report["statistics"]["total"]["sources"] = kept
 (out / "jscpd-report.json").write_text(json.dumps(report))
 """
 
@@ -54,6 +89,14 @@ def clone(a, b, tokens=30, lines=3, fmt="python"):
         return {"name": path, "start": start, "end": end}
     return {"format": fmt, "tokens": tokens, "lines": lines,
             "firstFile": side(*a), "secondFile": side(*b)}
+
+
+def new_file_case(path, lines=4):
+    """(diff, changed_files) of a PR that adds one file of `lines` lines."""
+    body = "".join(f"+line {n}\n" for n in range(1, lines + 1))
+    diff = (f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+            f"@@ -0,0 +1,{lines} @@\n{body}")
+    return diff, [{"status": "A", "path": path}]
 
 
 def report_of(*clones, sources=5):
@@ -248,7 +291,7 @@ class FilterTest(StageCase):
         (found,) = answer["findings"]
         self.assertEqual((found["new_file"], found["new_lines"]), ("app/mod.py", [1, 5]))
 
-    def test_both_sides_new_gives_two_mirrored_findings_and_counts_them(self):
+    def test_both_sides_new_gives_two_mirrored_findings_and_counts_the_extra_one(self):
         answer = self.ok(report_of(clone(("app/new.py", 1, 2), ("app/mod.py", 12, 13), tokens=20, lines=2)))
         first, second = answer["findings"]
         self.assertEqual((first["new_file"], first["existing_file"]), ("app/new.py", "app/mod.py"))
@@ -257,9 +300,9 @@ class FilterTest(StageCase):
         for f in answer["findings"]:
             self.assertEqual(f["reason"],
                              "jscpd clone: 20 tokens, 2 lines (format python) (both sides new, mirrored)")
-        metrics = answer["metrics"]
+        metrics = answer["metrics"]  # one pair, two findings: mirrored_findings is the extra one
         self.assertEqual((metrics["clone_pairs_total"], metrics["clone_pairs_kept"],
-                          metrics["mirrored_findings"]), (1, 1, 1))
+                          metrics["mirrored_findings"], len(answer["findings"])), (1, 1, 1, 2))
 
     def test_a_file_paired_with_its_own_lines_is_dropped_but_two_places_of_it_are_not(self):
         answer = self.ok(report_of(
@@ -271,7 +314,7 @@ class FilterTest(StageCase):
     def test_added_lines_of_a_renamed_file_count_under_its_new_path(self):
         answer = self.ok(report_of(
             clone(("app/renamed.py", 1, 2), ("lib/z.py", 1, 2)),
-            clone(("app/old.py", 1, 2), ("lib/z.py", 1, 2))))  # the old path is gone
+            clone(("app/old.py", 1, 2), ("lib/y.py", 1, 2))))  # the old path is gone
         self.assertEqual([f["new_file"] for f in answer["findings"]], ["app/renamed.py"])
 
     def test_a_pair_that_touches_a_deleted_file_is_dropped_without_a_crash(self):
@@ -293,8 +336,98 @@ class FilterTest(StageCase):
         metrics = self.ok(report_of(sources=7))["metrics"]
         self.assertEqual(metrics["files_scanned"], 7)
         self.assertGreater(metrics["detector_seconds"], 0)
-        self.assertEqual(set(metrics), {"detector_seconds", "clone_pairs_total", "clone_pairs_kept",
+        self.assertEqual(set(metrics), {"detector_seconds", "clone_pairs_total", "pairs_derived",
+                                        "groups_not_expanded", "clone_pairs_kept",
                                         "mirrored_findings", "files_scanned"})
+
+
+class CloneGroupTest(StageCase):
+    """jscpd 5.4.3 lists three identical blocks as two pairs, each later copy against the
+    path-sorted first one. Recall must not depend on how the PR's file name sorts."""
+
+    @staticmethod
+    def star(files, tokens=30, lines=4):
+        """What jscpd lists for identical blocks in `files`: sorted first against each later one."""
+        first, *rest = sorted(files)
+        return [clone((first, 1, lines), (other, 1, lines), tokens=tokens, lines=lines) for other in rest]
+
+    def findings_of(self, report, new_path, *args, lines=4):
+        diff, changed = new_file_case(new_path, lines)
+        return self.ok(report, *args, diff=diff, changed=changed)
+
+    def test_the_findings_do_not_depend_on_how_the_new_file_sorts(self):
+        files = ["aaa.py", "mmm.py", "zzz.py"]
+        for new in files:  # sorts first, in the middle, last
+            with self.subTest(new=new):
+                answer = self.findings_of(report_of(*self.star(files)), new)
+                self.assertEqual({f["new_file"] for f in answer["findings"]}, {new})
+                self.assertEqual(sorted(f["existing_file"] for f in answer["findings"]),
+                                 sorted(set(files) - {new}))
+                self.assertEqual(answer["metrics"]["clone_pairs_total"], 2)
+                self.assertEqual(answer["metrics"]["pairs_derived"], 1)
+                self.assertEqual(answer["metrics"]["groups_not_expanded"], 0)
+
+    def test_a_derived_pair_says_so_and_takes_its_counts_from_a_listed_pair_of_its_group(self):
+        report = report_of(clone(("aaa.py", 1, 4), ("mmm.py", 1, 4), tokens=11, lines=2),
+                           clone(("aaa.py", 1, 4), ("zzz.py", 1, 4), tokens=13, lines=3))
+        answer = self.findings_of(report, "zzz.py")
+        reasons = {f["existing_file"]: f["reason"] for f in answer["findings"]}
+        self.assertEqual(reasons["aaa.py"], "jscpd clone: 13 tokens, 3 lines (format python)")
+        self.assertEqual(reasons["mmm.py"],
+                         "jscpd clone: 11 tokens, 2 lines (format python), derived from a clone group of 3")
+
+    def test_a_derived_pair_prefers_a_listed_pair_that_has_one_of_its_sides(self):
+        report = report_of(clone(("aaa.py", 1, 4), ("mmm.py", 1, 4), tokens=11, lines=2),
+                           clone(("aaa.py", 1, 4), ("rrr.py", 1, 4), tokens=13, lines=3),
+                           clone(("aaa.py", 1, 4), ("zzz.py", 1, 4), tokens=15, lines=4))
+        reasons = {f["existing_file"]: f["reason"] for f in self.findings_of(report, "zzz.py")["findings"]}
+        # derived rrr/zzz: the first listed pair with rrr or zzz (aaa/rrr), not the group's first pair
+        self.assertTrue(reasons["rrr.py"].startswith("jscpd clone: 13 tokens, 3 lines"), reasons["rrr.py"])
+        self.assertTrue(reasons["mmm.py"].startswith("jscpd clone: 11 tokens, 2 lines"), reasons["mmm.py"])
+
+    def test_sides_that_share_one_line_are_one_group_and_adjacent_sides_are_not(self):
+        touching = report_of(clone(("a.py", 1, 5), ("b.py", 1, 5)), clone(("a.py", 5, 8), ("c.py", 1, 4)))
+        answer = self.findings_of(touching, "c.py", lines=4)
+        self.assertEqual({f["existing_file"] for f in answer["findings"]}, {"a.py", "b.py"})
+        adjacent = report_of(clone(("a.py", 1, 5), ("b.py", 1, 5)), clone(("a.py", 6, 8), ("c.py", 1, 3)))
+        answer = self.findings_of(adjacent, "c.py", lines=3)
+        self.assertEqual({f["existing_file"] for f in answer["findings"]}, {"a.py"})
+
+    def test_a_derived_pair_with_both_sides_new_is_mirrored_too(self):
+        files = ["aaa.py", "mmm.py", "zzz.py"]
+        diff = "".join(new_file_case(f)[0] for f in ("mmm.py", "zzz.py"))
+        changed = [{"status": "A", "path": "mmm.py"}, {"status": "A", "path": "zzz.py"}]
+        answer = self.ok(report_of(*self.star(files)), diff=diff, changed=changed)
+        derived = [f for f in answer["findings"] if "derived" in f["reason"]]
+        self.assertEqual({(f["new_file"], f["existing_file"]) for f in derived},
+                         {("mmm.py", "zzz.py"), ("zzz.py", "mmm.py")})
+        self.assertTrue(all(f["reason"].endswith("derived from a clone group of 3 (both sides new, mirrored)")
+                            for f in derived))
+
+    def test_sides_that_overlap_in_one_file_are_one_group_and_sides_that_do_not_are_not(self):
+        overlapping = report_of(clone(("a.py", 1, 5), ("b.py", 1, 5)), clone(("a.py", 3, 8), ("c.py", 1, 6)))
+        answer = self.findings_of(overlapping, "c.py", lines=6)
+        # c.py against b.py (derived) and against both overlapping ranges of a.py
+        self.assertEqual({f["existing_file"] for f in answer["findings"]}, {"a.py", "b.py"})
+        apart = report_of(clone(("a.py", 1, 3), ("b.py", 1, 3)), clone(("a.py", 10, 12), ("c.py", 1, 3)))
+        answer = self.findings_of(apart, "c.py", lines=3)
+        self.assertEqual([f["existing_file"] for f in answer["findings"]], ["a.py"])
+        self.assertEqual(answer["metrics"]["pairs_derived"], 0)
+
+    def test_a_group_of_fifty_sides_is_expanded_and_one_of_fifty_one_is_not(self):
+        cap = jscpd_stage.MAX_GROUP_SIDES
+        for sides, expanded in ((cap, True), (cap + 1, False)):
+            with self.subTest(sides=sides):
+                files = [f"f{n:02d}.py" for n in range(sides)]
+                answer = self.findings_of(report_of(*self.star(files), sources=sides), files[-1])
+                metrics = answer["metrics"]
+                self.assertEqual(metrics["groups_not_expanded"], 0 if expanded else 1)
+                if expanded:  # the new copy against every other one, listed or derived
+                    self.assertEqual(len(answer["findings"]), sides - 1)
+                    self.assertEqual(metrics["pairs_derived"], sides * (sides - 1) // 2 - (sides - 1))
+                else:  # only jscpd's own pair for it
+                    self.assertEqual([f["existing_file"] for f in answer["findings"]], [files[0]])
+                    self.assertEqual(metrics["pairs_derived"], 0)
 
 
 class CommandLineTest(StageCase):
@@ -306,16 +439,21 @@ class CommandLineTest(StageCase):
         return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
 
     def test_the_detector_is_isolated_from_the_case_repository(self):
-        call = self.detector_call() if self.ok(report_of()) is not None else None
+        self.ok(report_of())
+        call = self.detector_call()
         argv = call["argv"]
-        self.assertEqual(argv[0], str(self.checkout))
+        # the target is relative (so --ignore globs never see the checkout's ancestors) and is
+        # a link to the checkout, in a working directory that is not the checkout
+        self.assertEqual(argv[0], jscpd_stage.SCAN_ROOT_LINK)
+        self.assertEqual(Path(call["target_real"]), self.checkout)
         self.assertNotEqual(Path(call["cwd"]).resolve(), self.checkout)  # not the repo's own config dir
+        self.assertNotIn("--absolute", argv)
         (config,) = self.values(argv, "--config")
         self.assertFalse(Path(config).resolve().is_relative_to(self.checkout))
         (output,) = self.values(argv, "--output")
         self.assertFalse(Path(output).resolve().is_relative_to(self.checkout))
         self.assertEqual(self.values(argv, "--reporters"), ["json"])
-        for flag in ("--no-gitignore", "--absolute", "--silent"):
+        for flag in ("--no-gitignore", "--silent"):
             self.assertIn(flag, argv)
         self.assertEqual(os.listdir(self.checkout), [])  # nothing written into the scanned tree
 
@@ -337,6 +475,16 @@ class CommandLineTest(StageCase):
     def test_no_default_ignores_drops_only_the_defaults(self):
         ignores = self.values(self.argv_of("--no-default-ignores", "--ignore", "docs/**")["argv"], "--ignore")
         self.assertEqual(ignores, ["docs/**"])
+
+    def test_ignores_apply_only_below_the_checkout_root(self):
+        """A checkout under a directory named `build` (TMPDIR=/x/build/tmp) must still be scanned,
+        and the default ignores must still drop `build/`, `node_modules/` and lock files inside it."""
+        self.checkout = self.tmp / "build" / "tmp" / "checkout"
+        for name in ("app/a.py", "app/b.py", "build/gen.py", "lib/node_modules/dep.py", "poetry.lock"):
+            (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.checkout / name).write_text("x = 1\n")
+        answer = self.ok(report_of(), mode="scan")
+        self.assertEqual(answer["metrics"]["files_scanned"], 2)  # app/a.py and app/b.py
 
     def test_the_default_detector_is_the_pinned_npx_version(self):
         self.assertEqual(jscpd_stage.DEFAULT_JSCPD, ["npx", "--yes", f"jscpd@{jscpd_stage.JSCPD_VERSION}"])
@@ -395,6 +543,12 @@ class FailureTest(StageCase):
     def test_zero_files_scanned_is_an_error_not_an_arm_that_found_nothing(self):
         self.assert_error(self.run_stage(report_of(sources=0)), "scanned no file")
 
+    def test_the_zero_files_message_names_the_thresholds_as_a_possible_cause(self):
+        proc = self.run_stage(report_of(sources=0), "--min-tokens", "1000", "--min-lines", "2")
+        self.assert_error(proc, "--min-tokens 1000, --min-lines 2")
+        self.assertIn("too small for the thresholds", proc.stderr)
+        self.assertIn("--min-tokens (jscpd default)", self.run_stage(report_of(sources=0)).stderr)
+
     def test_a_diff_that_names_a_file_the_harness_did_not_list(self):
         self.assert_error(self.run_stage(report_of(), changed=CHANGED[:1]), "not one of the changed files")
 
@@ -406,11 +560,13 @@ class FailureTest(StageCase):
 class EndToEndTest(HarnessCase):
     """The real harness on the demo repo, with the fake detector reporting what real jscpd 5.4.3
     reports there at --min-tokens 10 --min-lines 1: the planted `clamp` pair (app/helpers.py
-    against app/report.py, both new) and the `fmt` pair (app/report.py against lib/dates.py)."""
+    against app/report.py, both new), the `fmt` pair (app/report.py against lib/dates.py) and the
+    `tz-rule` pair (app/report.py against lib/rules.py)."""
 
     REPORT = report_of(
         clone(("app/helpers.py", 1, 2), ("app/report.py", 19, 20), tokens=20, lines=2),
-        clone(("app/report.py", 6, 7), ("lib/dates.py", 4, 5), tokens=11, lines=2))
+        clone(("app/report.py", 6, 7), ("lib/dates.py", 4, 5), tokens=11, lines=2),
+        clone(("app/report.py", 14, 16), ("lib/rules.py", 4, 6), tokens=11, lines=3))
 
     def setUp(self):
         super().setUp()
@@ -431,10 +587,13 @@ class EndToEndTest(HarnessCase):
     def test_the_planted_duplicates_are_caught(self):
         proc, run = self.run_case()
         self.assertEqual(run["status"], "ok", run)
-        self.assertEqual(sorted(run["caught_deterministic"]), ["clamp", "fmt"])
-        self.assertEqual(sorted(run["missed"]), ["slug", "tz-const", "tz-rule"])
-        # the harness summed the stage's metrics; one mirrored finding came from the clamp pair
-        self.assertEqual(proc.results["arms"]["jscpd"]["totals"]["metrics"]["mirrored_findings"], 1)
+        self.assertEqual(sorted(run["caught_deterministic"]), ["clamp", "fmt", "tz-rule"])
+        # no lines on the existing side and no symbols from jscpd: these two cannot be matched
+        self.assertEqual(sorted(run["missed"]), ["slug", "tz-const"])
+        # the harness summed the stage's metrics; the clamp pair is both-new: one extra finding
+        metrics = proc.results["arms"]["jscpd"]["totals"]["metrics"]
+        self.assertEqual((metrics["clone_pairs_total"], metrics["clone_pairs_kept"],
+                          metrics["mirrored_findings"]), (3, 3, 1))
         # the other orientation of the clamp pair matches nothing: that is what the metric counts
         (unmatched,) = run["unmatched"].values()
         self.assertEqual(len(unmatched["findings"]), 1)

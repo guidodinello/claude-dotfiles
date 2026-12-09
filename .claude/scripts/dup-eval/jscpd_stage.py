@@ -14,6 +14,7 @@ not parse, no file scanned) is an error (exit 1, reason on stderr), never zero f
 """
 
 import argparse
+import itertools
 import json
 import logging
 import re
@@ -27,6 +28,15 @@ from typing import Any
 JSCPD_VERSION = "5.4.3"
 DEFAULT_JSCPD = ["npx", "--yes", f"jscpd@{JSCPD_VERSION}"]
 REPORT_NAME = "jscpd-report.json"
+# The checkout is scanned through this symlink inside the temp dir, as a path relative to the
+# working directory. jscpd matches --ignore globs against the whole path of a file, ancestors
+# included, when the target is absolute: a checkout under any directory named `build`, `out`,
+# `dist`, ... (a TMPDIR such as /x/build/tmp) would be ignored whole. With a relative target
+# the globs only see the path below the scan root (checked with jscpd 5.4.3, both ways).
+SCAN_ROOT_LINK = "src"
+# A clone group with more sides than this is not expanded to every pair (the pairs grow with the
+# square of the sides); jscpd's own pairs are kept for it and it is counted in a metric.
+MAX_GROUP_SIDES = 50
 
 # Dependency folders, build output, lock files and minified or generated files: clones in
 # them are noise, and they dominate the report on a real repository.
@@ -47,6 +57,7 @@ ERROR_TEXT_LIMIT = 500
 
 Range = tuple[int, int]  # (start, end), 1-based, inclusive
 Side = tuple[str, int, int]  # (path relative to the checkout, start, end)
+Pair = tuple[Side, Side, int, int, str]  # side A, side B, tokens, lines, format
 
 
 class StageError(Exception):
@@ -222,11 +233,17 @@ def glob_without_comma(text: str) -> str:
 def detector_command(jscpd: list[str], checkout: Path, work: Path, args: argparse.Namespace) -> list[str]:
     """The jscpd command line. `--config` points at an empty file and the command runs from
     `work`, so a case repository's own `.jscpd.json` / `package.json` / `.npmrc` cannot change
-    the arm; `--no-gitignore` because the checkout is a `git archive` (tracked files only)."""
+    the arm; `--no-gitignore` because the checkout is a `git archive` (tracked files only).
+    The scan target is `work/src`, a symlink to the checkout, given as the relative path `src`:
+    see SCAN_ROOT_LINK. jscpd then names files relative to that root, with no `--absolute`."""
     empty_config = work / "empty-config.json"
     empty_config.write_text("{}")
-    cmd = [*jscpd, str(checkout), "--reporters", "json", "--output", str(work),
-           "--config", str(empty_config), "--no-gitignore", "--silent", "--absolute"]
+    try:
+        (work / SCAN_ROOT_LINK).symlink_to(checkout, target_is_directory=True)
+    except OSError as exc:
+        raise StageError(f"cannot link the checkout into {work}: {exc.strerror or exc}") from exc
+    cmd = [*jscpd, SCAN_ROOT_LINK, "--reporters", "json", "--output", str(work),
+           "--config", str(empty_config), "--no-gitignore", "--silent"]
     if args.min_tokens is not None:
         cmd += ["--min-tokens", str(args.min_tokens)]
     if args.min_lines is not None:
@@ -277,7 +294,7 @@ def clone_side(entry: Any, checkout: Path) -> Side:
         raise StageError(f"{REPORT_NAME}: {entry['name']} is outside the checkout") from None
 
 
-def read_report(report: Any, checkout: Path) -> tuple[list[tuple[Side, Side, int, int, str]], int]:
+def read_report(report: Any, checkout: Path) -> tuple[list[Pair], int]:
     """Validate the report; returns ([(side A, side B, tokens, lines, format)], files scanned)."""
     if not isinstance(report, dict):
         raise StageError(f"{REPORT_NAME} is not a JSON object")
@@ -288,7 +305,7 @@ def read_report(report: Any, checkout: Path) -> tuple[list[tuple[Side, Side, int
         raise StageError(f"{REPORT_NAME} has no duplicates list")
     if not isinstance(total, dict) or not is_int(total.get("sources")):
         raise StageError(f"{REPORT_NAME} has no statistics.total.sources")
-    pairs = []
+    pairs: list[Pair] = []
     for dup in duplicates:
         if not isinstance(dup, dict):
             raise StageError(f"{REPORT_NAME}: a duplicate is not an object")
@@ -313,33 +330,98 @@ def same_code(a: Side, b: Side) -> bool:
     return a[0] == b[0] and a[1] <= b[2] and b[1] <= a[2]
 
 
-def finding(new: Side, existing: Side, tokens: int, lines: int, fmt: str, suffix: str = "") -> dict[str, Any]:
+def finding(new: Side, existing: Side, tokens: int, lines: int, fmt: str, note: str = "") -> dict[str, Any]:
     return {"new_file": new[0], "new_lines": [new[1], new[2]],
             "existing_file": existing[0], "existing_lines": [existing[1], existing[2]],
-            "reason": f"jscpd clone: {tokens} tokens, {lines} lines (format {fmt}){suffix}"}
+            "reason": f"jscpd clone: {tokens} tokens, {lines} lines (format {fmt}){note}"}
 
 
-def findings_for(pairs: list[tuple[Side, Side, int, int, str]],
+def clone_groups(pairs: list[Pair]) -> list[list[int]]:
+    """Indices of the pairs, grouped: two pairs are in one group when a side of one overlaps a
+    side of the other (same file, overlapping lines), transitively. Groups come in the order
+    of their first pair; indices ascend inside a group."""
+    parent = list(range(len(pairs)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    by_file: dict[str, list[tuple[int, int, int]]] = {}
+    for index, pair in enumerate(pairs):
+        for path, start, end in pair[:2]:
+            by_file.setdefault(path, []).append((start, end, index))
+    for entries in by_file.values():
+        entries.sort()
+        run_end, run_index = entries[0][1], entries[0][2]
+        for start, end, index in entries[1:]:
+            if start <= run_end:  # overlaps the run of sides so far: the same group
+                parent[find(index)] = find(run_index)
+                run_end = max(run_end, end)
+            else:
+                run_end, run_index = end, index
+    groups: dict[int, list[int]] = {}
+    for index in range(len(pairs)):
+        groups.setdefault(find(index), []).append(index)
+    return sorted(groups.values())
+
+
+def expand_groups(pairs: list[Pair]) -> tuple[list[tuple[Pair, int]], int, int]:
+    """Every pair of sides of every clone group, because jscpd 5.4.3 does not list them all:
+    three identical blocks come as two pairs, each later copy against the path-sorted first one.
+    Without this a PR's copy is paired with every other copy or with only one, depending on how
+    its file name sorts. Returns ([(pair, size of the group it was derived from, or 0 for a pair
+    jscpd listed)], pairs derived, groups not expanded). A derived pair takes its token and line
+    counts from a listed pair of its group, preferring one that has one of its sides. A group
+    of more than MAX_GROUP_SIDES sides is left as jscpd listed it."""
+    expanded: list[tuple[Pair, int]] = []
+    derived = not_expanded = 0
+    for members in clone_groups(pairs):
+        group = [pairs[i] for i in members]
+        expanded += [(pair, 0) for pair in group]
+        sides = list(dict.fromkeys(side for pair in group for side in pair[:2]))
+        if len(sides) > MAX_GROUP_SIDES:
+            not_expanded += 1
+            continue
+        listed = {frozenset(pair[:2]) for pair in group}
+        for x, y in itertools.combinations(sides, 2):
+            if frozenset((x, y)) in listed:
+                continue
+            donor = next((pair for pair in group if x in pair[:2] or y in pair[:2]), group[0])
+            expanded.append(((x, y, *donor[2:]), len(sides)))
+            derived += 1
+    return expanded, derived, not_expanded
+
+
+def findings_for(pairs: list[tuple[Pair, int]],
                  added: dict[str, list[Range]]) -> tuple[list[dict[str, Any]], int, int]:
-    """Returns (findings, pairs kept, mirrored findings). A pair with one new side gives one
+    """Returns (findings, pairs kept, both-new pairs). A pair with one new side gives one
     finding. A pair with two new sides (the PR wrote it twice) gives two, one per orientation,
-    because the harness matches on `new_file` and which copy a cases file calls new is arbitrary."""
+    because the harness matches on `new_file` and which copy a cases file calls new is arbitrary:
+    the count of both-new pairs is therefore also the number of extra findings."""
     out: list[dict[str, Any]] = []
-    kept = mirrored = 0
-    for a, b, tokens, lines, fmt in pairs:
+    kept = both_new = 0
+    for (a, b, tokens, lines, fmt), group_size in pairs:
         if same_code(a, b):
             continue
         a_new, b_new = is_new(a, added), is_new(b, added)
+        note = f", derived from a clone group of {group_size}" if group_size else ""
         if a_new and b_new:
-            out.append(finding(a, b, tokens, lines, fmt, MIRRORED_SUFFIX))
-            out.append(finding(b, a, tokens, lines, fmt, MIRRORED_SUFFIX))
+            out.append(finding(a, b, tokens, lines, fmt, note + MIRRORED_SUFFIX))
+            out.append(finding(b, a, tokens, lines, fmt, note + MIRRORED_SUFFIX))
             kept += 1
-            mirrored += 1
+            both_new += 1
         elif a_new or b_new:
             new, existing = (a, b) if a_new else (b, a)
-            out.append(finding(new, existing, tokens, lines, fmt))
+            out.append(finding(new, existing, tokens, lines, fmt, note))
             kept += 1
-    return out, kept, mirrored
+    return out, kept, both_new
+
+
+def thresholds_text(args: argparse.Namespace) -> str:
+    return (f"--min-tokens {args.min_tokens if args.min_tokens is not None else '(jscpd default)'}, "
+            f"--min-lines {args.min_lines if args.min_lines is not None else '(jscpd default)'}")
 
 
 def run(args: argparse.Namespace, case: dict[str, Any], checkout: Path) -> dict[str, Any]:
@@ -350,10 +432,14 @@ def run(args: argparse.Namespace, case: dict[str, Any], checkout: Path) -> dict[
         report, seconds = run_detector(detector_command(jscpd, checkout, work, args), work)
     pairs, files_scanned = read_report(report, checkout)
     if files_scanned == 0:
-        raise StageError("jscpd scanned no file (ignores too broad, or no supported format)")
-    found, kept, mirrored = findings_for(pairs, added)
+        raise StageError(
+            "jscpd scanned no file: every file is ignored, or too small for the thresholds "
+            f"({thresholds_text(args)}), or has no supported format")
+    expanded, derived, not_expanded = expand_groups(pairs)
+    found, kept, mirrored = findings_for(expanded, added)
     return {"findings": found,
             "metrics": {"detector_seconds": round(seconds, 3), "clone_pairs_total": len(pairs),
+                        "pairs_derived": derived, "groups_not_expanded": not_expanded,
                         "clone_pairs_kept": kept, "mirrored_findings": mirrored,
                         "files_scanned": files_scanned}}
 
