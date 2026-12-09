@@ -187,7 +187,7 @@ To also trim connectors and skills, type `/configure-repo` in the project; see
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests          # sync.sh, select.sh, add_file.sh, promote.sh (test_sync.py), the hooks, push-guidelines.sh, project-init and .github/scripts/check-skill-docs.py; see tests/
+python3 -m unittest discover -s tests          # sync.sh, select.sh, add_file.sh, promote.sh (test_sync.py), the hooks, push-guidelines.sh, project-init, .github/scripts/check-skill-docs.py and the dup-eval harness (.claude/scripts/dup-eval/); see tests/
 shellcheck -x -S warning $(git ls-files '*.sh') project-init
 ruff check $(git ls-files '*.py')              # ruff.toml; CI pins the version in tests.yml
 ```
