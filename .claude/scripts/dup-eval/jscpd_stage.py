@@ -94,7 +94,8 @@ def read_hunk(diff_lines: list[str], i: int) -> tuple[list[int], int]:
     The header's counts say where the hunk ends, so an added line that starts with `++`
     is never mistaken for a `+++` file header."""
     m = HUNK_RE.match(diff_lines[i])
-    assert m is not None
+    if m is None:
+        raise StageError(f"unreadable hunk header: {diff_lines[i][:80]!r}")
     old_left = int(m[2]) if m[2] is not None else 1
     new_left = int(m[4]) if m[4] is not None else 1
     new_line, added = int(m[3]), []
@@ -194,12 +195,20 @@ def added_lines(diff: str, changed_files: list[dict[str, str]]) -> dict[str, lis
 # ------------------------------------------------------------------ detector run and report
 
 
-def positive_int(text: str) -> int:
-    """jscpd 5.4.3 accepts 0 for both thresholds but then reports no clone at all, exit 0
-    (checked in the spike): that would read as an arm that found nothing, so 0 is refused."""
+def min_tokens_value(text: str) -> int:
+    """jscpd 5.4.3 accepts `--min-tokens 0` but then reports no clone at all, exit 0 (checked
+    in the spike): that would read as an arm that found nothing, so 0 is refused here. Fail
+    closed. `--min-lines 0` is fine: it works and reports 1-line clones."""
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1 (jscpd reports nothing at 0)")
+    return value
+
+
+def min_lines_value(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
     return value
 
 
@@ -352,8 +361,8 @@ def run(args: argparse.Namespace, case: dict[str, Any], checkout: Path) -> dict[
 def main() -> None:
     logging.basicConfig(stream=sys.stderr, format="%(name)s: %(message)s")
     p = argparse.ArgumentParser()
-    p.add_argument("--min-tokens", type=positive_int, help="jscpd default: 50")
-    p.add_argument("--min-lines", type=positive_int, help="jscpd default: 5")
+    p.add_argument("--min-tokens", type=min_tokens_value, help="jscpd default: 50")
+    p.add_argument("--min-lines", type=min_lines_value, help="jscpd default: 5")
     p.add_argument("--ignore", action="append", default=[], type=glob_without_comma,
                    help="extra ignore glob (repeatable)")
     p.add_argument("--no-default-ignores", action="store_true")

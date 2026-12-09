@@ -19,7 +19,7 @@ stage commands; they need nothing from the harness but stdin, stdout and the wor
 | `fake_stage.py` | Stage that prints fixed findings, for the demo and the tests |
 
 Plain scripts, Python standard library only, run through the launcher `.claude/scripts/py`.
-Tests: `tests/test_dup_eval.py`, `tests/test_dup_eval_jscpd.py`.
+Tests: `tests/test_dup_eval.py`.
 
 ## Try it
 
@@ -259,7 +259,7 @@ jscpd_stage.py [--min-tokens N] [--min-lines N] [--ignore GLOB]... [--no-default
 
 Runs [jscpd](https://github.com/kucherenko/jscpd), a token-based clone detector, over the head
 checkout and keeps the clone pairs that concern the pull request. It needs no model and no
-network once jscpd is cached.
+network once jscpd is cached. Tests: `tests/test_dup_eval_jscpd.py`.
 
 **Invocation and requirements.** The default command is `npx --yes jscpd@5.4.3` (`JSCPD_VERSION`
 in the script is the one place to bump). It needs Node 18 or newer, and npm network access the
@@ -273,16 +273,17 @@ because the checkout is a `git archive` (tracked files only) and `--reporters js
 started (Node or the package missing, no network on a cold cache), jscpd exits non-zero, writes
 no report or one that is not the expected JSON, names a file outside the checkout, scanned no
 file (`statistics.total.sources` is 0, for example ignores that cover everything), or the case
-diff does not parse or disagrees with `changed_files`. Exit 2 for a bad argument: a threshold
+diff does not parse or disagrees with `changed_files`. Exit 2 for a bad argument: `--min-tokens`
 below 1 (see below) or an `--ignore` glob with a comma (jscpd splits that option on commas).
 
 **Thresholds.** `--min-tokens` and `--min-lines` are passed to jscpd as given; left out, jscpd's
 own defaults apply (50 tokens, 5 lines). Checked on the demo repository with jscpd 5.4.3:
 
-- `0` is accepted by jscpd but then it reports no clone at all, exit 0. That would read as an arm
-  that found nothing, so the stage refuses 0 for both.
-- `--min-lines N` keeps clones of **more than** N lines: a 2-line helper needs `--min-lines 1`.
-  `--min-tokens N` keeps clones of at least N tokens.
+- `--min-tokens 0` is accepted by jscpd but then it reports no clone at all, exit 0. That would
+  read as an arm that found nothing, so the stage refuses it (exit 2); the smallest value is 1.
+  `--min-lines 0` works: it reports clones of one line, and is passed through.
+- `--min-lines N` keeps clones of **more than** N lines: a 2-line helper needs `--min-lines 1`,
+  a 1-line one `--min-lines 0`. `--min-tokens N` keeps clones of at least N tokens.
 - Very small values are unreliable. At `--min-tokens 1` jscpd reports 3-token clones as noise and
   missed a real 10-token pair. At 2 it still pairs the `slugify_title` lines with another helper
   and so misses `slug`. On the demo repository with `--min-lines 1`: 3 finds `fmt`, `slug`,

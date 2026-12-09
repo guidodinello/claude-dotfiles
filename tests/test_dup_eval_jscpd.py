@@ -167,6 +167,11 @@ class AddedLinesTest(unittest.TestCase):
         with self.assertRaisesRegex(jscpd_stage.StageError, "app/other.py"):
             self.parse(DIFF, changed)
 
+    def test_an_unreadable_hunk_header_is_an_error_not_a_traceback(self):
+        diff = "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ junk @@\n+a\n"
+        with self.assertRaisesRegex(jscpd_stage.StageError, "unreadable hunk header"):
+            self.parse(diff, [{"status": "M", "path": "f.py"}])
+
     def test_a_garbled_hunk_is_an_error(self):
         diff = "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@\n a\nGARBAGE\n"
         with self.assertRaisesRegex(jscpd_stage.StageError, "unexpected line"):
@@ -315,9 +320,10 @@ class CommandLineTest(StageCase):
         self.assertEqual(os.listdir(self.checkout), [])  # nothing written into the scanned tree
 
     def test_thresholds_are_passed_through_and_left_out_when_not_given(self):
-        argv = self.argv_of("--min-tokens", "7", "--min-lines", "1")
-        self.assertEqual((self.values(argv["argv"], "--min-tokens"), self.values(argv["argv"], "--min-lines")),
-                         (["7"], ["1"]))
+        for lines in ("1", "0"):  # 0 is valid for --min-lines: it reports 1-line clones
+            argv = self.argv_of("--min-tokens", "7", "--min-lines", lines)
+            self.assertEqual((self.values(argv["argv"], "--min-tokens"),
+                              self.values(argv["argv"], "--min-lines")), (["7"], [lines]))
         argv = self.argv_of()
         self.assertNotIn("--min-tokens", argv["argv"])
         self.assertNotIn("--min-lines", argv["argv"])
@@ -337,7 +343,7 @@ class CommandLineTest(StageCase):
         self.assertRegex(jscpd_stage.JSCPD_VERSION, r"^\d+\.\d+\.\d+$")
 
     def test_bad_arguments_are_refused_before_anything_runs(self):
-        for args, why in ((("--min-tokens", "0"), "at least 1"), (("--min-lines", "0"), "at least 1"),
+        for args, why in ((("--min-tokens", "0"), "at least 1"), (("--min-lines", "-1"), "negative"),
                           (("--ignore", "a,b"), "comma")):
             with self.subTest(args=args):
                 proc = self.run_stage(report_of(), *args)
