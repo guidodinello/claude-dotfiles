@@ -7,8 +7,8 @@ runs each arm on them, and counts what it caught.
 
 It builds no detector. An arm is a list of stages, each a command that reads the case on stdin
 and prints findings as JSON on stdout. The shipped `reviewer_stage.py` is the first stage: a
-read-only headless `claude -p` reviewer. The jscpd, embedding and local-model arms are later
-stage commands; they need nothing from the harness but stdin, stdout and the working directory.
+read-only headless `claude -p` reviewer. The jscpd, embedding and judge stages ship here too
+(see their sections); a stage needs nothing from the harness but stdin, stdout and the working directory.
 
 | File | What it is |
 |---|---|
@@ -17,9 +17,12 @@ stage commands; they need nothing from the harness but stdin, stdout and the wor
 | `jscpd_stage.py` | Stage: the copy-paste detector jscpd, filtered to lines the PR added |
 | `demo.py` | Writes a synthetic repository, cases, arms and labels (also the tests' fixture) |
 | `fake_stage.py` | Stage that prints fixed findings, for the demo and the tests |
+| `ollama_embed_stage.py` | Stage: candidate generator, nearest neighbours over local embeddings |
+| `ollama_judge_stage.py` | Stage: filter, a small local model judges each candidate pair |
+| `ollama_client.py` | Helpers the two Ollama stages share (not a stage) |
 
 Plain scripts, Python standard library only, run through the launcher `.claude/scripts/py`.
-Tests: `tests/test_dup_eval.py`.
+Tests: `tests/test_dup_eval.py`, `tests/test_dup_eval_jscpd.py`, `tests/test_dup_eval_ollama.py`.
 
 ## Try it
 
@@ -369,3 +372,160 @@ Things the stage does not do: it reads no symbols from the clones, so an expecte
 names only symbols (no `existing_lines`, like `tz-const` in the demo) can never be matched by it,
 so give the cases that this arm should be scored on lines on both sides; and it scans only the
 head tree, so a duplicate whose original sits in a path the ignores cover is missed by design.
+
+## Ollama stages
+
+Two stages that use only a local Ollama server (default `http://localhost:11434`): with the
+default `--host` nothing leaves the machine (`--host` sends the code wherever it points).
+Standard library only. They never pull a model: a model that is not
+there is an error exit whose message names the `ollama pull` command to run. An unreachable
+server, an HTTP error or a malformed answer is an error exit too, never zero findings.
+
+```text
+ollama_embed_stage.py --model NAME --cache DIR [--top-k 3] [--min-similarity 0.80]
+                      [--host URL] [--ignore GLOB]... [--allow-temp-cache]
+ollama_judge_stage.py --model NAME [--api decision|chat] [--host URL] [--prompt FILE]
+                      [--context-lines 0] [--min-same-probability X] [--max-code-lines N]
+```
+
+`--top-k` and `--min-similarity` are defaults to tune per model: cosine values are not
+comparable between embedding models. A cold cache on a big repository can need a stage
+`timeout` above the default 1800.
+
+### Endpoints
+
+Checked against Ollama 0.40.21 and its API docs. "Verified" means a real call to the local
+server; "docs only" means no model that could answer was installed.
+
+| Endpoint | Use | Status |
+|---|---|---|
+| `POST /api/show` `{model}` | `capabilities` list (the judge's preflight) | verified |
+| `POST /api/embed` `{model, input: [str], truncate}` | `{embeddings: [[float]], prompt_eval_count, ...}`; the count is one total per request | docs only |
+| `POST /v1/systemone` `{model, state, questions}` | the "decision" capability: `{answers: {q: {choice, probabilities}}, usage: {input_tokens, output_tokens}}` | verified |
+| `POST /api/chat` `{model, messages, stream: false, format, options}` | the answer is a JSON string in `message.content`; `prompt_eval_count`, `eval_count` | docs only |
+
+Errors: a model that is not pulled is a 404 `{"error": "model 'X' not found"}` on every
+endpoint; a prompt over the model's context on `/v1/systemone` is a 400 (decision models
+here have 2048 tokens and never truncate) and a request body over 64 KiB (text and schema) is
+a 413; a model without the capability is a 400 on the other endpoints. The tests' fake server reproduces these shapes.
+
+### Embed stage
+
+It walks the checkout (every regular file, except `node_modules`, `dist`, `build`, `.next`,
+`coverage`, `vendor`, `*.min.js`, `*.map`, lock files, binary files, files over 256 KB, files
+that are not UTF-8, and the `--ignore` globs, matched with `fnmatch` on the relative posix
+path), splits it into chunks, embeds them, and for every chunk that overlaps a line the PR
+added or changed, emits a finding for each of its `--top-k` nearest neighbours at or above
+`--min-similarity`: new side from the new chunk, existing side from the neighbour, the
+cosine in `reason` (`cosine 0.934 (model M)`). Ties go to file and line order, so the output
+is deterministic. A chunk is never its own neighbour; a chunk of a renamed file never matches
+the same lines, with the same content, of its old path (it only matters when the old path is
+still in the checkout). Identical code in another file stays a
+candidate.
+
+**Chunks.** Plain-text chunker, no parser; lines are 1-based and inclusive.
+
+| Source | Chunk |
+|---|---|
+| TS/JS: `function`, `const`, `let`, `var`, `class`, `interface`, `type`, `enum` at the top level | one chunk, symbol = the name. A statement ends where its brackets close and a line ends it (`;`, or a line the next one does not continue); strings, comments, regex and template literals are skipped when counting brackets |
+| a class | `Class` (header plus the fields before the first method), `Class.method` per method, `Class.field` per field after the first method; with no method, the whole class as `Class` |
+| Python: `def`, `async def`, `class`, top-level `NAME =` | one chunk (decorators included), methods as `Class.method`; a function nested in a function is part of it |
+| imports | no chunk (they would all look alike) |
+| anything else, and any stretch of 3 or more non-blank lines that no definition covers in a source file | fixed 40-line windows, no symbol |
+
+The chunker reads lines, so regular expressions or JSX with unbalanced quotes and brackets can
+shift a boundary; the failure is a worse chunk, not a wrong file or path.
+
+**Cache.** `--cache` is required: a directory of yours, never inside the checkout (the harness
+deletes it) and, without `--allow-temp-cache`, never under a temp directory. Entries are keyed
+by `sha256(model + text sent)`, so a second case on the same repository embeds only what
+changed, and the model name never appears in a path. The cache is a derived copy: an entry
+that does not parse, whose model or key differs, or whose vector has the wrong length or a
+value that is not finite, is recomputed and overwritten with a warning. Writes are atomic.
+
+**`truncate`.** Every request sends `"truncate": true` explicitly. A chunk longer than the
+model's context is embedded from its start (signature and first lines), instead of one long
+chunk making the server refuse the whole batch. The response gives one `prompt_eval_count` per
+request, not per input, so truncated chunks cannot be told apart and there is no metric for
+them.
+
+**Both sides new.** When the neighbour is itself a new chunk, both orientations are emitted
+(each once) and every such `reason` ends with `(both sides new, mirrored)`, the same convention
+as the jscpd stage, so the arms are counted alike. `mirrored_findings` counts the findings
+that exist only because of the mirroring.
+
+**What was added.** The new chunks come from the diff on stdin. A file the walker embeds whose
+diff block is `Binary files ... differ` (a `-diff` gitattribute makes a text file look like that)
+is an error exit: the stage could not see what was added. Mode-only changes, empty new files,
+deletions and files the walker skips give an honest zero.
+
+Metrics: `chunks_total`, `chunks_embedded` (computed now), `chunks_cached`, `chunks_new`,
+`pairs_emitted` (findings, mirrored ones included), `mirrored_findings`, `embed_seconds`,
+`files_skipped` (files skipped one by one; files inside a skipped folder are not counted).
+
+### Judge stage
+
+It needs `previous_findings` (an earlier stage's candidates); without them it is an error exit.
+For each finding it reads both sides from the checkout by file and line range (widened by
+`--context-lines`, clipped to the file) and asks one question: do the two pieces of code
+define the same thing or encode the same decision, so that one should reuse the other? It
+emits the findings judged "same", unchanged except that the answer is appended to `reason`.
+
+- **`--api decision`** (default) uses `/v1/systemone`, for a model with the `decision`
+  capability: it picks `same` or `different` and returns both probabilities, appended as
+  `; judge: same p(same)=0.912` to every emitted finding. There is no sampling, so there are no
+  `options`. `--min-same-probability X` replaces the choice with `p(same) >= X`, so a threshold
+  can be studied from the raw output.
+- **`--api chat`** uses `/api/chat`, for a model with the `completion` capability, with a JSON
+  schema in `format` (`verdict`: `same`/`different`, `reason`), `temperature 0` and `seed 42`.
+  The reason is appended as `; judge: same: <reason>`. The stage appends one answer-format
+  line to the filled prompt (also to a custom `--prompt`), so the prompt is not sent exactly as
+  written; the retry adds a further turn.
+- **Preflight.** Before any pair, `/api/show` must list the capability the chosen `--api` needs;
+  otherwise it is an error exit naming it (a model without it would answer every call with a
+  400).
+- **`--prompt FILE`** replaces the default prompt. It must contain `{new_code}` and
+  `{existing_code}`; it may use `{question}`, `{new_file}`, `{new_symbol}`, `{new_lines}`,
+  `{existing_file}`, `{existing_symbol}`, `{existing_lines}`. Filled in one pass, like the
+  reviewer's prompt: other braces, and braces in the code, stay as they are.
+- **`--max-code-lines N`** (off by default) keeps the first N lines of each side and adds
+  `... (K more lines cut)`; a pair that was cut is counted in `pairs_cut`.
+
+What is not dropped: a finding the model answered badly (not the shape asked for) is retried
+once (the chat retry adds a turn and uses `seed 43`), then **kept** with `; judge: unjudged`,
+so the filter never hides a candidate it could not judge. A 400 or 413 on one pair (the
+prompt is over the model's context or the request over 64 KiB; decided by the status, never by
+the text) is kept with `; judge: too long`. A finding that cannot be read (missing file, not UTF-8, path outside the checkout, no
+`*_lines`, a start past the end of the file) is dropped and counted, unless none of the
+previous findings can be read: that is an error exit naming the count and the first reason.
+A 404, a 5xx, an
+unreachable server or a body that is not JSON is an error exit. And when a run has 3 or more
+readable pairs and every one of them ended `too long` or `unjudged`, the stage exits with an
+error: a filter that judged nothing is not a result.
+
+Metrics: `pairs_in`, `pairs_kept`, `pairs_dropped` (judged different), `unreadable`,
+`unjudged_kept`, `too_long`, `pairs_cut`, `model_seconds`, and the token counts the API returns,
+summed: `input_tokens`, `output_tokens` (decision) or `prompt_eval_count`, `eval_count` (chat).
+
+### Arms
+
+Arm names match `[A-Za-z0-9._-]+`. Paths in the commands are the caller's; `--cache` is the
+vector cache.
+
+```json
+{"arms": [
+  {"name": "embeddings-only", "needs_base": false,
+   "stages": [{"command": ["{py}", "{harness}/ollama_embed_stage.py",
+                           "--model", "EMBED_MODEL", "--cache", "/abs/cache"],
+               "timeout": 3600}]},
+  {"name": "embeddings-then-judge", "needs_base": false,
+   "stages": [{"command": ["{py}", "{harness}/ollama_embed_stage.py",
+                           "--model", "EMBED_MODEL", "--cache", "/abs/cache"],
+               "timeout": 3600},
+              {"command": ["{py}", "{harness}/ollama_judge_stage.py",
+                           "--model", "JUDGE_MODEL", "--api", "decision"],
+               "timeout": 1800}]}
+]}
+```
+
+Both arms share the cache, so the second one embeds nothing the first did not.
