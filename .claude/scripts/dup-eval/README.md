@@ -393,9 +393,15 @@ comparable between embedding models. A cold cache on a big repository can need a
 `timeout` above the default 1800.
 
 `--prefix TEXT` puts a task instruction in front of every chunk before it is embedded. Some
-embedding models are trained with one (for example `task: sentence similarity | query: ` for
-`embeddinggemma`, `search_document: ` for `nomic-embed-text`; see the model's card), and
-Ollama's template for them is the bare prompt, so the caller has to add it. Both sides of a
+embedding models are trained with one (see the model's card), and Ollama's template for them
+is the bare prompt, so the caller has to add it. The trailing space is part of the prefix:
+
+```text
+--prefix "task: sentence similarity | query: "    # embeddinggemma
+--prefix "search_document: "                      # nomic-embed-text
+```
+
+Both sides of a
 pair get the same prefix. It is part of the cache key, so runs with different prefixes share
 a cache directory without mixing vectors.
 
