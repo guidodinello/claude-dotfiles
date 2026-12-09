@@ -615,7 +615,8 @@ class ValidationTest(HarnessCase):
         self.assertFalse(out.exists())
 
     def test_out_under_a_temp_dir_is_refused_without_the_flag(self):
-        proc = self.harness(self.fx["cases"], self.fx["arms"], allow_temp=False)
+        # scratch is the harness's own temp root (TMPDIR), so this holds wherever the runner's TMPDIR is
+        proc = self.harness(self.fx["cases"], self.fx["arms"], out=self.scratch / "out", allow_temp=False)
         self.assert_refused(proc, "is under a temp directory")
 
     def test_a_non_empty_out_is_refused_and_left_alone(self):
