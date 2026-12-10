@@ -155,8 +155,8 @@ aside.panel { background: var(--surface); border: 1px solid var(--line); border-
 .linklist button:hover { background: var(--surface-2); }
 .linklist .k { width: 10px; height: 10px; border-radius: 2px; flex: none; transform: translateY(1px); }
 .steps { counter-reset: s; list-style: none; padding: 0 !important; gap: 12px !important; }
-.steps li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; }
-.steps li::before { content: counter(s); width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--surface); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.steps > li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; }
+.steps > li::before { content: counter(s); width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--surface); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .steps .code-list { margin-top: 4px; }
 .btn { font: inherit; font-weight: 600; font-size: 14px; border: 0; background: var(--accent); color: var(--surface); padding: 8px 14px; border-radius: 8px; cursor: pointer; align-self: start; }
 table.mini { border-collapse: collapse; font-size: 13px; width: 100%; }
