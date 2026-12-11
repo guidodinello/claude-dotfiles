@@ -96,13 +96,22 @@ class FrontierTest(unittest.TestCase):
         self.assertNotIn("s (xhigh)", text)
         self.assertIn("1 dominated move(s) hidden", text)
 
-    def test_summary_flags_free_moves_and_best_value_upgrade(self):
-        roles = {"coder": {"release": "s", "effort": "medium"}, "critic": {"release": "s", "effort": "xhigh"}}
-        rows = aa_frontier.summary_rows(self.models, roles)
+    def test_summary_shows_best_value_and_biggest_gain(self):
+        rows = aa_frontier.summary_rows(self.models, {"coder": {"release": "s", "effort": "medium"}})
         coder = next(r for r in rows if r.startswith("| coder |"))
+        self.assertIn("| yes | none | s (high): +11 pts, 2.1x AA cost, 1.0x input price, 12.8 pts per extra $ | o (high): +21 pts, 4.4x AA cost, 2.0x input price, 7.8 pts per extra $ |", coder)
+
+    def test_free_move_needs_no_pricier_input(self):
+        _, models = aa_frontier.parse_page(page([
+            model("s-xhigh", "s", "xhigh", 50, 50, 4.09),
+            model("s-max", "s", "max", 60, 49, 5.0),
+            model("o-high", "o", "high", 40, 52, 3.46, price_in=4.0),
+        ]))
+        rows = aa_frontier.summary_rows(models, {"critic": {"release": "s", "effort": "xhigh"}, "old": {"release": "s", "effort": "max"}})
         critic = next(r for r in rows if r.startswith("| critic |"))
-        self.assertIn("| yes | none | s (high): +11 pts, 2.1x AA cost, 1.0x input price, 12.8 pts per extra $ |", coder)
-        self.assertIn("| no | o (high): +2 pts, 0.8x AA cost, 2.0x input price | none |", critic)
+        old = next(r for r in rows if r.startswith("| old |"))
+        self.assertIn("| no | none |", critic)
+        self.assertIn("| no | s (xhigh): +1 pts, 0.8x AA cost, 1.0x input price |", old)
 
     def test_svg_marks_roles_sharing_a_point_once(self):
         roles = {"review": {"release": "s", "effort": "medium"}, "coder": {"release": "s", "effort": "medium"}}

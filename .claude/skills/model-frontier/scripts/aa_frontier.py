@@ -191,33 +191,47 @@ def _ratio(new: float | None, old: float | None) -> str:
     return f"{new / old:.1f}x" if new and old else "?"
 
 
-def summary_rows(models: list[dict[str, Any]], roles: dict[str, Any]) -> list[str]:
-    """One row per variant in use: is it on the frontier, a free move, and the best-value upgrade.
+def _no_pricier_input(m: dict[str, Any], current: dict[str, Any]) -> bool:
+    """Fails closed: an unknown input price is not proof the move is free."""
+    return m["price_1m_input"] is not None and current["price_1m_input"] is not None and m["price_1m_input"] <= current["price_1m_input"]
 
-    A free move scores at least as high for less AA cost per task. The best-value upgrade is the
-    frontier option with the most points per extra dollar, however large the price step: whether
-    it is worth paying is the user's call.
+
+def summary_rows(models: list[dict[str, Any]], roles: dict[str, Any]) -> list[str]:
+    """One row per variant in use: is it on the frontier, a free move, and two upgrades.
+
+    A free move scores at least as high for less AA cost per task and no higher input price per
+    token: our sessions are mostly cache reads, priced per input token, so a cheaper AA task on a
+    pricier model is not free. The best-value upgrade is the frontier option with the most points
+    per extra dollar, usually a near step; the biggest gain is the highest-scoring frontier option,
+    however large the price step. Whether either is worth paying is the user's call.
     """
-    lines = ["| Roles | Now | Frontier | Free move | Best-value upgrade |", "|---|---|---|---|---|"]
+    lines = ["| Roles | Now | Frontier | Free move | Best-value upgrade | Biggest gain |", "|---|---|---|---|---|---|"]
     for (release, effort), names in role_groups(roles).items():
         current = variant(models, release, effort)
         if current is None:
-            lines.append(f"| {', '.join(names)} | {release} {effort}: not in the snapshot | | | |")
+            lines.append(f"| {', '.join(names)} | {release} {effort}: not in the snapshot | | | | |")
             continue
         same_creator = [m for m in models if m["creator"] == current["creator"]]
         front = pareto(same_creator)
-        free = [m for m in same_creator if m["cost_per_task"] < current["cost_per_task"] and m["index"] >= current["index"]]
+        free = [m for m in same_creator if m["cost_per_task"] < current["cost_per_task"] and m["index"] >= current["index"] and _no_pricier_input(m, current)]
         free_text = "none"
         if free:
             best = max(free, key=lambda m: (m["index"], -m["cost_per_task"]))
             free_text = f"{best['name']}: {best['index'] - current['index']:+.0f} pts, {_ratio(best['cost_per_task'], current['cost_per_task'])} AA cost, {_ratio(best['price_1m_input'], current['price_1m_input'])} input price"
         ups = [m for m in same_creator if m["slug"] in front and m["index"] > current["index"] and m["cost_per_task"] > current["cost_per_task"]]
-        up_text = "none"
+        up_text = big_text = "none"
         if ups:
-            best = max(ups, key=lambda m: (m["index"] - current["index"]) / (m["cost_per_task"] - current["cost_per_task"]))
-            per_dollar = (best["index"] - current["index"]) / (best["cost_per_task"] - current["cost_per_task"])
-            up_text = f"{best['name']}: +{best['index'] - current['index']:.0f} pts, {_ratio(best['cost_per_task'], current['cost_per_task'])} AA cost, {_ratio(best['price_1m_input'], current['price_1m_input'])} input price, {per_dollar:.1f} pts per extra $"
-        lines.append(f"| {', '.join(names)} | {current['name']} ({current['index']:.0f} pts, ${current['cost_per_task']:.2f}/task) | {'yes' if current['slug'] in front else 'no'} | {free_text} | {up_text} |")
+            def per_dollar(m: dict[str, Any]) -> float:
+                return (m["index"] - current["index"]) / (m["cost_per_task"] - current["cost_per_task"])
+
+            def upgrade(m: dict[str, Any]) -> str:
+                return f"{m['name']}: +{m['index'] - current['index']:.0f} pts, {_ratio(m['cost_per_task'], current['cost_per_task'])} AA cost, {_ratio(m['price_1m_input'], current['price_1m_input'])} input price, {per_dollar(m):.1f} pts per extra $"
+
+            best = max(ups, key=per_dollar)
+            biggest = max(ups, key=lambda m: (m["index"], -m["cost_per_task"]))
+            up_text = upgrade(best)
+            big_text = "same" if biggest is best else upgrade(biggest)
+        lines.append(f"| {', '.join(names)} | {current['name']} ({current['index']:.0f} pts, ${current['cost_per_task']:.2f}/task) | {'yes' if current['slug'] in front else 'no'} | {free_text} | {up_text} | {big_text} |")
     return lines
 
 

@@ -12,8 +12,9 @@ turn's `effort`. One message is logged once per content block with the same usag
 are deduplicated by message id.
 
 A session's kind (code-review, worker, orchestrator) comes from `session_kinds` in
-references/roles.json. The orchestrator kind is the fallback: every session whose first prompt
-matches no other kind, which is the interactive sessions running the default model.
+references/roles.json. The orchestrator kind is the fallback: every session that has a first
+prompt matching no other kind, interactive or headless, on any model. It is "everything else",
+an upper bound on what the orchestrator role costs.
 Cost is API-equivalent USD at the snapshot's per-token prices: input, output and cache-hit
 from AA, cache writes at 1.25x input (5 minute TTL) and 2x input (1 hour TTL), the Anthropic
 prompt-caching multipliers. On a subscription this is a relative measure, not a bill.
@@ -70,7 +71,8 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
 
 
 def classify(prompt: str | None, kinds: dict[str, Any]) -> str | None:
-    """The kind whose first-prompt rule matches; else the `"fallback": true` kind, if any."""
+    """The kind whose first-prompt rule matches; else the `"fallback": true` kind, if any.
+    A session without a first prompt has no kind."""
     if not prompt:
         return None
     for kind, rule in kinds.items():
