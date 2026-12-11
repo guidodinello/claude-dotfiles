@@ -153,7 +153,7 @@ def launch(worktree, title, prompt, command, marker):
     if not wait_for_mode(handle, marker):
         if not command_at_prompt(preview(handle), command):
             raise RuntimeError(f"no '{marker}' on {handle} and the command is not at the prompt")
-        _orca.orca("terminal", "send", "--terminal", handle, "--text", "", "--enter")
+        _orca.orca("terminal", "send", "--terminal", handle, "--enter")
         if not wait_for_mode(handle, marker):
             raise RuntimeError(f"no '{marker}' on {handle} after pressing Enter")
     _orca.send_line(handle, prompt)

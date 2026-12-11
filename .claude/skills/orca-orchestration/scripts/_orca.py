@@ -45,7 +45,7 @@ def send_line(handle, text):
     refuse_unsendable(text)
     orca("terminal", "send", "--terminal", handle, "--text", text)
     time.sleep(SETTLE_SECS)
-    orca("terminal", "send", "--terminal", handle, "--text", "", "--enter")
+    orca("terminal", "send", "--terminal", handle, "--enter")
 
 
 def send_menu_choice(handle, number):
