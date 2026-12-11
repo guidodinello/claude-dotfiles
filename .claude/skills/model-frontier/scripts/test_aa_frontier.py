@@ -96,6 +96,14 @@ class FrontierTest(unittest.TestCase):
         self.assertNotIn("s (xhigh)", text)
         self.assertIn("1 dominated move(s) hidden", text)
 
+    def test_summary_flags_free_moves_and_best_value_upgrade(self):
+        roles = {"coder": {"release": "s", "effort": "medium"}, "critic": {"release": "s", "effort": "xhigh"}}
+        rows = aa_frontier.summary_rows(self.models, roles)
+        coder = next(r for r in rows if r.startswith("| coder |"))
+        critic = next(r for r in rows if r.startswith("| critic |"))
+        self.assertIn("| yes | none | s (high): +11 pts, 2.1x AA cost, 1.0x input price, 12.8 pts per extra $ |", coder)
+        self.assertIn("| no | o (high): +2 pts, 0.8x AA cost, 2.0x input price | none |", critic)
+
     def test_svg_marks_roles_sharing_a_point_once(self):
         roles = {"review": {"release": "s", "effort": "medium"}, "coder": {"release": "s", "effort": "medium"}}
         svg = aa_frontier.render_svg(self.models, roles, "5.0.1", "2026-11-19")

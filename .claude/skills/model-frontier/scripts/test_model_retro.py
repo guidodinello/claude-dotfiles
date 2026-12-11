@@ -107,6 +107,14 @@ class RetroTest(unittest.TestCase):
         self.assertEqual(result["sessions"], 1)
         self.assertAlmostEqual(result["cost_per_session"]["median"], 20.0, places=2)
 
+    def test_fallback_kind_takes_every_session_no_other_kind_matches(self):
+        kinds = {"code-review": {"first_prompt_contains": ["<command-name>/code-review</command-name>"]}, "orchestrator": {"fallback": True}}
+        with mock.patch.object(model_retro.aa_frontier, "load_roles", return_value={"session_kinds": kinds}):
+            result = model_retro.collect("orchestrator", dt.date(2026, 11, 1), dt.date(2026, 11, 30), [self.root], PRICES)
+        self.assertEqual(result["sessions"], 1)
+        self.assertAlmostEqual(result["total_cost"], 50.0, places=2)
+        self.assertIsNone(model_retro.classify(None, kinds))
+
     def test_unknown_model_is_reported_not_priced(self):
         self.assertIsNone(model_retro.turn_cost({"model": "gpt-x", "usage": {"output_tokens": 5}}, PRICES))
 

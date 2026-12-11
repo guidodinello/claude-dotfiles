@@ -35,6 +35,9 @@
     "worker": {
       "first_prompt_prefix": ["Read .task-brief.md", "Your plan is approved and saved in .task-plan.md"],
       "unit": "project"
+    },
+    "orchestrator": {
+      "fallback": true
     }
   }
 }
