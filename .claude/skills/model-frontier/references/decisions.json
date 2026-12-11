@@ -80,11 +80,37 @@
       "findings_per_review_median": null,
       "unpriced_models": []
     },
-    "checks": [],
+    "checks": [
+      {
+        "date": "2026-12-11",
+        "after": {
+          "kind": "worker",
+          "window": [
+            "2026-11-19",
+            "2026-12-11"
+          ],
+          "sessions": 49,
+          "cost_per_session": {
+            "median": 3.946,
+            "p25": 2.542,
+            "p75": 6.11
+          },
+          "cost_share": {
+            "claude-sonnet-5-5@high": 0.639,
+            "claude-opus-5-5@medium": 0.36,
+            "claude-haiku-5-5@medium": 0.0,
+            "claude-haiku-5-5@xhigh": 0.0
+          },
+          "findings_per_review_median": null,
+          "unpriced_models": []
+        },
+        "observed_cost_ratio": 0.64
+      }
+    ],
     "verify": [
       {
         "what": "The first orchestration run after merge and sync.sh launches a planner, `wlaunch.py code` saves the plan, closes the planner and starts the coder, and the coder implements .task-plan.md without re-planning or asking what was decided.",
-        "done": null
+        "done": "2026-12-11"
       }
     ],
     "evidence": [
