@@ -31,7 +31,9 @@ elif cmd == "worktree create":
     out = {{"ok": True, "result": {{"worktree": {{"path": "/wt/x"}}}}}}
 else:
     out = {{"ok": True, "result": {{}}}}
-if cmd == "terminal send" and "--enter" in args and args[args.index("--text") + 1] == "":
+if cmd == "terminal send" and "--text" in args and args[args.index("--text") + 1] == "":
+    out = {{"ok": False, "error": {{"code": "invalid_argument", "message": "Missing value for --text"}}}}
+elif cmd == "terminal send" and "--enter" in args and "--text" not in args:
     state["entered"] = True
     with open(os.environ["FAKE_STATE"], "w") as fh:
         json.dump(state, fh)

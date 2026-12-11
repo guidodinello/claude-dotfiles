@@ -98,7 +98,7 @@ class Start(unittest.TestCase):
             self.assertEqual(
                 [
                     ["terminal", "send", "--terminal", "term_x", "--text", PROMPT],
-                    ["terminal", "send", "--terminal", "term_x", "--text", "", "--enter"],
+                    ["terminal", "send", "--terminal", "term_x", "--enter"],
                 ],
                 sends(fake),
             )
@@ -108,10 +108,14 @@ class Start(unittest.TestCase):
         with fake_orca.FakeOrca(previews=(TYPED, PLAN)) as fake:
             code, _, _ = self.start()
             self.assertEqual(0, code)
-            texts = [c[c.index("--text") + 1] for c in sends(fake)]
-            self.assertEqual(["", PROMPT, ""], texts)
-            self.assertIn("--enter", sends(fake)[0])
-            self.assertNotIn("--enter", sends(fake)[1])
+            self.assertEqual(
+                [
+                    ["terminal", "send", "--terminal", "term_x", "--enter"],
+                    ["terminal", "send", "--terminal", "term_x", "--text", PROMPT],
+                    ["terminal", "send", "--terminal", "term_x", "--enter"],
+                ],
+                sends(fake),
+            )
 
     def test_still_typed_after_the_enter_fails_without_sending_the_prompt(self):
         self.brief()

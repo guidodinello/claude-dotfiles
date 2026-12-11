@@ -28,7 +28,7 @@ class WSend(unittest.TestCase):
             self.assertEqual(
                 [
                     ["terminal", "send", "--terminal", "term_x", "--text", "hello there"],
-                    ["terminal", "send", "--terminal", "term_x", "--text", "", "--enter"],
+                    ["terminal", "send", "--terminal", "term_x", "--enter"],
                 ],
                 fake.calls(),
             )
