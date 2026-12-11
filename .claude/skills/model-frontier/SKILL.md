@@ -25,7 +25,8 @@ they run from any directory.
    script reads the data embedded in the page with plain HTTP, no browser. If it fails
    with `scrape failed`, the page layout changed: fix the parser, don't guess numbers.
 2. **Report.** Run `<skill-dir>/../../scripts/py <skill-dir>/scripts/aa_frontier.py report --previous <older snapshot>`.
-   You get a table of every variant, the move options per role, and an SVG plot next to
+   You get a table of every variant, a summary per role (on the frontier or not, any free
+   move, the best-value upgrade, the biggest gain), the move options per role, and an SVG plot next to
    the snapshot. Open it with `open <path>.svg` and give the user the path. Diffs only
    work within one index version; the script refuses to compare v4 with v5.
 3. **Judge each move.** Recommend; don't apply. Weigh:
@@ -45,6 +46,16 @@ they run from any directory.
      session. Confirm a change by reading the per-turn `(model, effort)` in a transcript.
    - **What the index measures.** AAII is a general benchmark, not our codebase. Use it to
      rank options, and the retro to confirm.
+   - **Where the money goes.** Run `model_retro.py measure --kind <kind>` for each kind in
+     `session_kinds` and compare `total_cost`, then read `cost_share` inside each kind. A role
+     with a few percent of total spend is not worth moving, whatever the index says.
+     `orchestrator` is the fallback kind: every session with a first prompt that no other kind
+     matches, headless runs included, so its total is an upper bound for the orchestrator role.
+
+   Close with the report's summary table and three lines: "Free moves: none, or X", "Best
+   value: Y, +N pts for Z times the cost" and "Biggest gain: W, +N pts for Z times the cost".
+   Present the biggest gain even when the cost step is large: whether to pay is the user's
+   call, so show it, don't drop it.
 4. **Record, then apply.** Before changing any flag, record the decision with its baseline.
    Transcripts expire after `cleanupPeriodDays` (30 by default), so the baseline is gone if
    you wait:

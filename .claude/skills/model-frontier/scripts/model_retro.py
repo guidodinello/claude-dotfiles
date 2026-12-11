@@ -11,7 +11,10 @@ review's tokens there). Each assistant turn carries `message.model`, `message.us
 turn's `effort`. One message is logged once per content block with the same usage, so turns
 are deduplicated by message id.
 
-A session's kind (code-review, worker) comes from `session_kinds` in references/roles.json.
+A session's kind (code-review, worker, orchestrator) comes from `session_kinds` in
+references/roles.json. The orchestrator kind is the fallback: every session that has a first
+prompt matching no other kind, interactive or headless, on any model. It is "everything else",
+an upper bound on what the orchestrator role costs.
 Cost is API-equivalent USD at the snapshot's per-token prices: input, output and cache-hit
 from AA, cache writes at 1.25x input (5 minute TTL) and 2x input (1 hour TTL), the Anthropic
 prompt-caching multipliers. On a subscription this is a relative measure, not a bill.
@@ -68,12 +71,16 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
 
 
 def classify(prompt: str | None, kinds: dict[str, Any]) -> str | None:
+    """The kind whose first-prompt rule matches; else the `"fallback": true` kind, if any.
+    A session without a first prompt has no kind."""
+    if not prompt:
+        return None
     for kind, rule in kinds.items():
-        if prompt and any(prompt.lstrip().startswith(p) for p in rule.get("first_prompt_prefix", [])):
+        if any(prompt.lstrip().startswith(p) for p in rule.get("first_prompt_prefix", [])):
             return kind
-        if prompt and any(marker in prompt for marker in rule.get("first_prompt_contains", [])):
+        if any(marker in prompt for marker in rule.get("first_prompt_contains", [])):
             return kind
-    return None
+    return next((kind for kind, rule in kinds.items() if rule.get("fallback")), None)
 
 
 def turns(paths: Iterable[Path]) -> list[dict[str, Any]]:
@@ -209,6 +216,7 @@ def summarize(kind: str, since: dt.date, until: dt.date, sessions: list[dict[str
         "kind": kind,
         "window": [since.isoformat(), until.isoformat()],
         "sessions": len(sessions),
+        "total_cost": round(total, 2),
         "cost_per_session": {"median": round(statistics.median(costs), 3) if costs else None, "p25": _r(quartiles[0]), "p75": _r(quartiles[2])},
         "cost_share": {k: round(v / total, 3) for k, v in sorted(mix.items(), key=lambda kv: -kv[1])} if total else {},
         "findings_per_review_median": statistics.median(findings) if findings else None,
@@ -283,7 +291,7 @@ def cmd_record(args: argparse.Namespace) -> int:
         "checks": [],
     }
     decisions.append(decision)
-    DECISIONS_FILE.write_text(json.dumps(decisions, indent=2) + "\n")
+    DECISIONS_FILE.write_text(json.dumps(decisions, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps(decision, indent=2))
     return 0
 
@@ -317,7 +325,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     print_open_verifications(decision)
     if args.save:
         decision["checks"].append({"date": dt.date.today().isoformat(), "after": after, "observed_cost_ratio": observed})
-        DECISIONS_FILE.write_text(json.dumps(decisions, indent=2) + "\n")
+        DECISIONS_FILE.write_text(json.dumps(decisions, indent=2, ensure_ascii=False) + "\n")
     return 0
 
 
@@ -338,7 +346,7 @@ def cmd_verified(args: argparse.Namespace) -> int:
     if not 0 <= args.item < len(items):
         raise SystemExit(f"{args.id} has no verify item {args.item}")
     items[args.item]["done"] = dt.date.today().isoformat()
-    DECISIONS_FILE.write_text(json.dumps(decisions, indent=2) + "\n")
+    DECISIONS_FILE.write_text(json.dumps(decisions, indent=2, ensure_ascii=False) + "\n")
     print_open_verifications(decision)
     return 0
 
