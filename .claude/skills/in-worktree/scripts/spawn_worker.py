@@ -2,13 +2,15 @@
 """Spawn a herdr implementer session in a fresh worktree and send it its brief.
 
 usage: spawn_worker.py SLUG --brief FILE [--branch NAME] [--base REF] [--repo-dir DIR]
-                       [--config-dir DIR] [--model MODEL] [--no-bootstrap]
+                       [--worktree-root DIR] [--config-dir DIR] [--model MODEL]
+                       [--permission-mode MODE] [--no-bootstrap]
 
 The recipe the orchestrator used to type by hand, in one checked command:
 
   1. refuse what would collide: not in herdr, a bad slug, an empty brief, or an
      existing workspace label, worktree path or branch (local or on origin)
-  2. git fetch --prune, then a worktree at <main-parent>/<repo>-wt-<SLUG> on a new
+  2. git fetch --prune, then a worktree at <main-parent>/<repo>-wt-<SLUG> (or
+     <--worktree-root>/<SLUG>, for a project that keeps worktrees elsewhere) on a new
      branch (default feat/<SLUG>) from --base (default: origin's default branch).
      The branch is set to push to origin/<branch>, not to track the base
   3. the repo's setup script, synchronously, when it has one:
@@ -17,10 +19,11 @@ The recipe the orchestrator used to type by hand, in one checked command:
      no agent ever works in a half-set-up worktree (unless --no-bootstrap, which
      skips it on purpose)
   4. herdr workspace SLUG with CLAUDE_CONFIG_DIR set, Claude started in it with
-     --model MODEL (default opus) --permission-mode auto. Auto, not plan: the
-     orchestrator cannot answer a plan-approval prompt for the worker, so a
-     plan-mode worker stalls until the user presses Enter in its pane. Put the
-     reviewed plan or a detailed brief in FILE instead
+     --model MODEL (default opus) --permission-mode MODE (default auto). With
+     auto, put the reviewed plan or a detailed brief in FILE. Any other mode
+     (plan, acceptEdits, default) makes the worker stop for prompts that only the
+     user can answer in its pane (the orchestrator cannot), so use one only when
+     the user will
   5. the brief, read from FILE and sent as one argument (no shell sees it, so
      backticks and $ in it stay literal)
 
@@ -112,7 +115,9 @@ def retry_start_race(
             sleep(delay)
 
 
-def worktree_path(repo_dir: str, slug: str) -> Path:
+def worktree_path(repo_dir: str, slug: str, root: str | None = None) -> Path:
+    if root:
+        return Path(root).expanduser().resolve() / slug
     main = Path(repo_dir)
     return main.parent / f"{main.name}-wt-{slug}"
 
@@ -163,13 +168,16 @@ def find_setup(worktree: Path, repo_dir: str) -> Path | None:
     return None
 
 
+DEFAULT_PERMISSION_MODE = "auto"
+
+
 def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
     launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
     cmd = f"{launcher} -I {TEARDOWN} {worktree}"
     return f"{cmd} --label {slug}" if with_label else cmd
 
 
-def start_command(slug: str, pane: str, model: str) -> list[str]:
+def start_command(slug: str, pane: str, model: str, mode: str) -> list[str]:
     return [
         "herdr",
         "agent",
@@ -183,7 +191,7 @@ def start_command(slug: str, pane: str, model: str) -> list[str]:
         "--model",
         model,
         "--permission-mode",
-        "auto",
+        mode,
     ]
 
 
@@ -221,7 +229,7 @@ def spawn(args: argparse.Namespace) -> int:
         or str(Path.home() / ".claude")
     )
     branch = args.branch or f"feat/{slug}"
-    worktree = worktree_path(repo_dir, slug)
+    worktree = worktree_path(repo_dir, slug, args.worktree_root)
 
     run(["git", "fetch", "-q", "--prune", "origin"], repo_dir)
     base = args.base or default_base(repo_dir)
@@ -305,10 +313,14 @@ def spawn(args: argparse.Namespace) -> int:
         workspace_id = created["workspace"]["workspace_id"]
         pane = created["root_pane"]["pane_id"]
         log(f"workspace {slug} ({workspace_id})")
-        retry_start_race(lambda: run(start_command(slug, pane, args.model)))
+        retry_start_race(
+            lambda: run(start_command(slug, pane, args.model, args.permission_mode))
+        )
         run(["herdr", "agent", "wait", slug, "--until", "idle", "--timeout", "60000"])
         run(["herdr", "agent", "prompt", slug, brief])
-        log(f"agent {slug} started ({args.model}, auto) and briefed from {brief_path}")
+        log(
+            f"agent {slug} started ({args.model}, {args.permission_mode}) and briefed from {brief_path}"
+        )
         log(
             f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
         )
@@ -327,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "slug",
-        help="names the workspace, the agent and the worktree (<repo>-wt-<slug>)",
+        help="names the workspace, the agent and the worktree (<repo>-wt-<slug>, or <worktree-root>/<slug>)",
     )
     ap.add_argument(
         "--brief",
@@ -346,7 +358,21 @@ def main(argv: list[str] | None = None) -> int:
         "--config-dir",
         help="CLAUDE_CONFIG_DIR for the worker (default: $CLAUDE_CONFIG_DIR or ~/.claude)",
     )
+    ap.add_argument(
+        "--worktree-root",
+        help="put the worktree at DIR/<slug> instead of next to the main checkout (a relative DIR is relative to the current directory)",
+    )
     ap.add_argument("--model", default="opus")
+    ap.add_argument(
+        "--permission-mode",
+        default=DEFAULT_PERMISSION_MODE,
+        choices=["auto", "plan", "acceptEdits", "default"],
+        help=(
+            f"worker permission mode (default {DEFAULT_PERMISSION_MODE}). Any other mode "
+            "makes the worker stop for prompts that only the user can answer in its "
+            "pane (the orchestrator cannot), so use one only when the user will"
+        ),
+    )
     ap.add_argument(
         "--no-bootstrap", action="store_true", help="skip the repo's setup script"
     )
