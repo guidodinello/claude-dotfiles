@@ -299,46 +299,6 @@ link_workspace_context() {
   link_excluded "$dir" "$ws/$notes" ".$notes"
 }
 
-# --- dependencies -----------------------------------------------------------
-
-# Usage: link_or_install_deps <main-checkout> <worktree> <lockfile> <dep-dir> <install-cmd>...
-# <lockfile> is relative to the repo root (frontend/pnpm-lock.yaml), <dep-dir>
-# is the tree next to it (node_modules). Links the main checkout's tree when
-# both lockfiles are byte-identical (an identical lockfile resolves to the same
-# tree) and the main checkout has it; otherwise runs <install-cmd> in the
-# lockfile's directory. Skips a tree that is already present and replaces a
-# dangling link. A linked tree is shared with the main checkout: never install
-# into it from the worktree without replacing the link with a real directory.
-# Never use it for a Python venv: its editable install points at the main
-# checkout's sources, so a linked venv runs the wrong code. Run the installer
-# (uv sync) instead; it hardlinks from its cache.
-link_or_install_deps() {
-  local main="$1" dir="$2" lock="$3" dep="$4" sub rel
-  shift 4
-  [ "$#" -gt 0 ] || die "link_or_install_deps needs an install command"
-  if [ ! -f "$dir/$lock" ]; then
-    warn "$lock not found in $dir, skipping its dependencies"
-    return 0
-  fi
-  sub="$(dirname "$lock")"
-  if [ "$sub" = "." ]; then rel="$dep"; else rel="$sub/$dep"; fi
-  if [ -L "$dir/$rel" ] && [ ! -e "$dir/$rel" ]; then
-    rm -f "$dir/$rel"
-    log "removed dangling link $rel"
-  fi
-  if [ -e "$dir/$rel" ]; then
-    log "$rel already present, skipping"
-    return 0
-  fi
-  if [ -d "$main/$rel" ] && cmp -s "$main/$lock" "$dir/$lock"; then
-    link_excluded "$dir" "$main/$rel" "$rel"
-    return 0
-  fi
-  log "installing $rel ($lock differs from the main checkout's, or it has no $rel): $*"
-  (cd "$dir/$sub" && "$@") || die "install failed in $sub: $*"
-  log "$rel installed"
-}
-
 # --- bootstrap status -------------------------------------------------------
 
 BOOTSTRAP_STATUS_FILE=""

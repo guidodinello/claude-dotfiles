@@ -158,44 +158,6 @@ check "tracked status file left unchanged" test "$(cat "$WT/.bootstrap-status")"
 git -C "$WT" rm -q --cached -f .bootstrap-status
 rm -f "$WT/.bootstrap-status"
 
-echo "--- link_or_install_deps"
-DREPO="$SCRATCH/deps-repo"
-DWT="$SCRATCH/worktrees/deps-x"
-mkdir -p "$DREPO/web"
-git -C "$DREPO" init -q
-echo "lock-v1" >"$DREPO/web/app.lock"
-git -C "$DREPO" add web/app.lock
-git -C "$DREPO" -c user.name=self-check -c user.email=self-check@example.invalid -c commit.gpgsign=false commit -qm init
-git -C "$DREPO" worktree add -q --detach "$DWT" HEAD
-mkdir -p "$DREPO/web/deps"
-(
-  # shellcheck source-path=SCRIPTDIR source=../lib.sh
-  . "$LIB"
-  installer() { mkdir -p deps && echo installed >deps/marker; }
-  link_or_install_deps "$DREPO" "$DWT" web/app.lock deps installer >/dev/null
-  check "identical lockfile links the main checkout's tree" test "$(readlink "$DWT/web/deps")" = "$DREPO/web/deps"
-  check "linked tree is excluded and status stays clean" test -z "$(git -C "$DWT" status --porcelain)"
-  link_or_install_deps "$DREPO" "$DWT" web/app.lock deps installer >/dev/null
-  check "second run keeps the link" test "$(readlink "$DWT/web/deps")" = "$DREPO/web/deps"
-  rm "$DWT/web/deps"
-  echo "lock-v2" >"$DWT/web/app.lock"
-  link_or_install_deps "$DREPO" "$DWT" web/app.lock deps installer >/dev/null
-  check "different lockfile installs a real tree" test ! -L "$DWT/web/deps" -a -f "$DWT/web/deps/marker"
-  rm -rf "$DWT/web/deps"
-  ln -s "$SCRATCH/nowhere" "$DWT/web/deps"
-  link_or_install_deps "$DREPO" "$DWT" web/app.lock deps installer >/dev/null
-  check "dangling link is replaced" test -f "$DWT/web/deps/marker"
-  check "main checkout's tree untouched" test ! -e "$DREPO/web/deps/marker"
-  rm -rf "$DWT/web/deps"
-  if (link_or_install_deps "$DREPO" "$DWT" web/app.lock deps false) >/dev/null 2>&1; then
-    fail "a failing install dies"
-  else
-    pass "a failing install dies"
-  fi
-  exit "$failures"
-) || failures=$((failures + $?))
-git -C "$DREPO" worktree remove --force "$DWT" >/dev/null 2>&1 || true
-
 echo "---"
 if [ "$failures" -eq 0 ]; then
   echo "self-check passed"

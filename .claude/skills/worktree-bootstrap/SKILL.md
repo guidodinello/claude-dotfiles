@@ -38,7 +38,7 @@ per-repo script (project constants, stack-specific steps)
 
 The per-repo script does not care what calls it: it takes the worktree as `$ORCA_WORKTREE_PATH`, as `$1` where the script forwards it, or as `$PWD`. On a machine with herdr instead of Orca, the `freethinkel.worktree-hooks` herdr plugin runs a command per project when a worktree is created or removed, from one machine-local YAML file (`$(herdr plugin config-dir freethinkel.worktree-hooks)/config.yml`, with `$MAIN` and `$WORKTREE` in the environment). Keep that file local: its `dir:` paths are absolute, and the other machine may run Orca. Three plugin behaviors limit what belongs in it:
 
-- `removed:` fires only for `herdr worktree remove`, not for `git worktree remove`, so anything a `created:` step starts (a compose stack) leaks when a script removes the worktree. Put only steps with nothing to tear down (deps, links) in `created:`, and keep stacks as an explicit step of the flow that also tears them down.
+- `removed:` fires only for `herdr worktree remove`, not for `git worktree remove`, so anything a `created:` step starts (a compose stack) leaks when a script removes the worktree. Put only steps with nothing to tear down (dependency installs, links) in `created:`, and keep stacks as an explicit step of the flow that also tears them down.
 - It runs in the herdr server's environment, so an env var set by the caller does not reach it.
 - It runs once per checkout path, and returns before the caller's agent starts working only by chance: a scripted flow that needs the setup done runs the script itself, synchronously (the script is safe to re-run).
 
@@ -112,7 +112,6 @@ Orca behavior to account for: the Archive Script runs only on `orca worktree rm 
 | `copy_from_main <main> <dir> <path> [--optional]` | Copy without reading, never overwrite |
 | `is_tracked` / `ensure_git_exclude` / `skip_worktree` | Keep local state out of commits |
 | `link_excluded <dir> <target> <name>` / `link_workspace_context <dir> <ws> [notes]` | Excluded symlinks; never over a real or tracked file |
-| `link_or_install_deps <main> <dir> <lockfile> <dep-dir> <cmd>...` | Link the main checkout's `node_modules` when the lockfile is identical, else install; never for a venv (editable install) |
 | `record_bootstrap_status <dir>` | Tee the run to `.bootstrap.log`, write `.bootstrap-status` (`OK` / `FAILED exit=<n>`) |
 | `use_repo_node <dir>` | `.nvmrc` via fnm (nvm when fnm is missing), corepack prompts off |
 | `wait_for_docker [timeout]` / `wait_for_http <url> [timeout] [code]` | Readiness waits |
