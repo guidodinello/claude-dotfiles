@@ -90,6 +90,14 @@ class Paths(unittest.TestCase):
         self.assertTrue(cmd.endswith("teardown.py /r/fitted-wt-fix-1"))
         self.assertNotIn("--label", cmd)
 
+    def test_watch_command_follows_the_worker_with_babysit_prs_watch(self) -> None:
+        cmd = sw.watch_command("fix-1")
+        self.assertIn("babysit-prs/scripts/watch.py --agent fix-1 --exit-on-first-event", cmd)
+        self.assertIn(" -I ", cmd)
+
+    def test_watch_script_exists_next_to_this_skill(self) -> None:
+        self.assertTrue(sw.WATCH.is_file(), sw.WATCH)
+
 
 class StartCommand(unittest.TestCase):
     def test_worker_starts_in_auto_mode_with_the_model(self) -> None:
