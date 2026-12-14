@@ -187,7 +187,7 @@ bash <repo>/.claude/skills/in-worktree/scripts/bootstrap-worktree.sh <abs-worktr
 herdr workspace create --cwd <abs-worktree> …; herdr agent start …  # 3. start the agent
 ```
 
-herdr has no "Setup Script" field (Orca does), so the order above is the caller's job: the spawning orchestrator, or this skill in Step 2. Stop and report if the script fails; do not start the agent on a half-set-up worktree. The setup script must be idempotent and must refuse the main checkout. The teardown script must be idempotent too: rerunning `teardown.py` after a failed removal runs it again.
+herdr has no "Setup Script" field (Orca does), so the order above is the caller's job: the spawning orchestrator (use [`scripts/spawn_worker.py`](#spawning-a-worker-session), which runs all three steps unless told to skip the setup script), or this skill in Step 2. Stop and report if the script fails; do not start the agent on a half-set-up worktree. The setup script must be idempotent and must refuse the main checkout. The teardown script must be idempotent too: rerunning `teardown.py` after a failed removal runs it again.
 
 The matching teardown runs from `teardown.py`, before it removes the worktree (see [Teardown](#teardown)). What the pair sets up, and how to use it, is documented in the script headers and the repo's own docs.
 
@@ -218,6 +218,16 @@ After the inner skill finishes, report:
 If the repo ships `.claude/skills/in-worktree/scripts/teardown-worktree.sh`, `teardown.py` runs it before removing the worktree; the lookup, the position in the action order, the no-`--label` caveat and the recovery if the removal fails are owned by the docstring (step 1b). Read the hook's logged output: a hook that could not clean up leaves the resources behind and has to be re-run by hand.
 
 The script's docstring (`<skill-dir>/../../scripts/py -I <skill-dir>/scripts/teardown.py --help`) owns the refusals, the order of actions, `--force` and the exit codes. Two things worth knowing here: the local branch is deleted only when its PR is merged, and `--force` skips the uncommitted-changes check, so use it only when that is intended. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_teardown.py`.
+
+## Spawning a worker session
+
+To hand a task to a separate implementer session in herdr, as opposed to running a skill in this one, use `scripts/spawn_worker.py`:
+
+```bash
+<skill-dir>/../../scripts/py -I <skill-dir>/scripts/spawn_worker.py <slug> --brief <file>
+```
+
+It does not wait: an idle pane is not a finished task, so follow the PR the worker opens with `babysit-prs`'s `watch.py`. It prints the teardown command, also on failure. `--help` owns the steps, refusals, options, defaults and exit codes. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_spawn_worker.py`.
 
 ## Notes
 

@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Spawn a herdr implementer session in a fresh worktree and send it its brief.
+
+usage: spawn_worker.py SLUG --brief FILE [--branch NAME] [--base REF] [--repo-dir DIR]
+                       [--config-dir DIR] [--model MODEL] [--no-bootstrap]
+
+The recipe the orchestrator used to type by hand, in one checked command:
+
+  1. refuse what would collide: not in herdr, a bad slug, an empty brief, or an
+     existing workspace label, worktree path or branch (local or on origin)
+  2. git fetch --prune, then a worktree at <main-parent>/<repo>-wt-<SLUG> on a new
+     branch (default feat/<SLUG>) from --base (default: origin's default branch).
+     The branch is set to push to origin/<branch>, not to track the base
+  3. the repo's setup script, synchronously, when it has one:
+     `bash .claude/skills/in-worktree/scripts/bootstrap-worktree.sh <worktree>`
+     (the worktree's copy, else the main checkout's). On failure nothing is started:
+     no agent ever works in a half-set-up worktree (unless --no-bootstrap, which
+     skips it on purpose)
+  4. herdr workspace SLUG with CLAUDE_CONFIG_DIR set, Claude started in it with
+     --model MODEL (default opus) --permission-mode auto. Auto, not plan: the
+     orchestrator cannot answer a plan-approval prompt for the worker, so a
+     plan-mode worker stalls until the user presses Enter in its pane. Put the
+     reviewed plan or a detailed brief in FILE instead
+  5. the brief, read from FILE and sent as one argument (no shell sees it, so
+     backticks and $ in it stay literal)
+
+It does not wait for the worker: an idle pane is not a finished task. Watch the PR
+the worker opens (babysit-prs watch.py), or `herdr agent wait SLUG --until idle` as
+a wake signal only. Tear the worker down with the command it prints (teardown.py:
+closes the workspace, runs the repo's teardown hook, removes the worktree, deletes
+the branch once its PR merged). The command carries --label only once the herdr
+workspace exists; teardown.py refuses a label no workspace has.
+
+Run it from any checkout of the repo (or pass --repo-dir); it prints one
+`HH:MM:SS text` line per step.
+
+Exit codes
+  0  worker started and briefed
+  2  refused before anything was created (see step 1)
+  3  git or herdr missing
+  1  any later failure. What was created is kept and the teardown command is printed
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+EXIT_REFUSED = 2
+EXIT_MISSING_TOOL = 3
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+SETUP_REL = Path(".claude/skills/in-worktree/scripts/bootstrap-worktree.sh")
+TEARDOWN = Path(__file__).resolve().parent / "teardown.py"
+PY_LAUNCHER = (
+    Path(__file__).resolve().parents[3] / "scripts" / "py"
+)  # <config>/scripts/py when installed
+
+
+class SpawnError(Exception):
+    def __init__(self, message: str, code: int = 1) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def log(text: str) -> None:
+    print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
+
+
+def run(cmd: list[str], cwd: str | None = None, check: bool = True) -> str:
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    except FileNotFoundError as exc:
+        raise SpawnError(f"{cmd[0]} is not installed", EXIT_MISSING_TOOL) from exc
+    if check and proc.returncode != 0:
+        detail = (
+            proc.stderr.strip() or proc.stdout.strip()
+        )  # herdr reports errors as JSON on stdout
+        raise SpawnError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
+    return proc.stdout
+
+
+def run_json(cmd: list[str], cwd: str | None = None) -> Any:
+    out = run(cmd, cwd)
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise SpawnError(f"{cmd[0]} returned invalid JSON: {out[:200]}") from exc
+
+
+def is_start_race(exc: SpawnError) -> bool:
+    """herdr rejects an agent start while the new pane is not settled yet (see spawn_reviewer.py)."""
+    text = str(exc)
+    return "agent_pane_busy" in text or "agent_name_not_found" in text
+
+
+def retry_start_race(
+    fn: Any, attempts: int = 8, delay: float = 2.0, sleep: Any = time.sleep
+) -> Any:
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except SpawnError as exc:
+            if not is_start_race(exc) or attempt == attempts - 1:
+                raise
+            sleep(delay)
+
+
+def worktree_path(repo_dir: str, slug: str) -> Path:
+    main = Path(repo_dir)
+    return main.parent / f"{main.name}-wt-{slug}"
+
+
+def conflicts(
+    slug: str,
+    labels: set[str],
+    worktree: Path,
+    branch: str,
+    local_branches: set[str],
+    remote_branches: set[str],
+) -> list[str]:
+    """Every reason to refuse, checked before anything is created."""
+    found: list[str] = []
+    if not SLUG_RE.match(slug):
+        found.append(
+            f"slug '{slug}' must match {SLUG_RE.pattern} (it names the workspace, agent and worktree)"
+        )
+    if slug in labels:
+        found.append(f"a herdr workspace labelled '{slug}' already exists")
+    if worktree.exists():
+        found.append(f"{worktree} already exists")
+    if branch in local_branches:
+        found.append(f"local branch '{branch}' already exists")
+    if branch in remote_branches:
+        found.append(f"branch '{branch}' already exists on origin")
+    return found
+
+
+def default_base(repo_dir: str) -> str:
+    ref = run(
+        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        repo_dir,
+        check=False,
+    ).strip()
+    if not ref:
+        raise SpawnError(
+            "origin/HEAD is not set; pass --base (or run `git remote set-head origin -a`)",
+            EXIT_REFUSED,
+        )
+    return ref
+
+
+def find_setup(worktree: Path, repo_dir: str) -> Path | None:
+    for root in (worktree, Path(repo_dir)):
+        if (root / SETUP_REL).is_file():
+            return root / SETUP_REL
+    return None
+
+
+def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
+    launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
+    cmd = f"{launcher} -I {TEARDOWN} {worktree}"
+    return f"{cmd} --label {slug}" if with_label else cmd
+
+
+def start_command(slug: str, pane: str, model: str) -> list[str]:
+    return [
+        "herdr",
+        "agent",
+        "start",
+        slug,
+        "--kind",
+        "claude",
+        "--pane",
+        pane,
+        "--",
+        "--model",
+        model,
+        "--permission-mode",
+        "auto",
+    ]
+
+
+def main_checkout(cwd: str) -> str:
+    common = run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd
+    ).strip()
+    return str(Path(common).parent)
+
+
+def spawn(args: argparse.Namespace) -> int:
+    slug: str = args.slug
+    if os.environ.get("HERDR_ENV") != "1":
+        raise SpawnError(
+            "not inside a herdr session (HERDR_ENV is not 1)", EXIT_REFUSED
+        )
+    for tool in ("git", "herdr"):
+        if shutil.which(tool) is None:
+            raise SpawnError(f"{tool} is not installed", EXIT_MISSING_TOOL)
+    brief_path = Path(args.brief)
+    brief = (
+        brief_path.read_text(encoding="utf-8").strip() if brief_path.is_file() else ""
+    )
+    if not brief:
+        raise SpawnError(f"brief {brief_path} is missing or empty", EXIT_REFUSED)
+
+    repo_dir = (
+        str(Path(args.repo_dir).resolve())
+        if args.repo_dir
+        else main_checkout(os.getcwd())
+    )
+    config_dir = (
+        args.config_dir
+        or os.environ.get("CLAUDE_CONFIG_DIR")
+        or str(Path.home() / ".claude")
+    )
+    branch = args.branch or f"feat/{slug}"
+    worktree = worktree_path(repo_dir, slug)
+
+    run(["git", "fetch", "-q", "--prune", "origin"], repo_dir)
+    base = args.base or default_base(repo_dir)
+    labels = {
+        str(w.get("label", ""))
+        for w in run_json(["herdr", "workspace", "list"])["result"]["workspaces"]
+    }
+    local = set(
+        run(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"], repo_dir
+        ).split()
+    )
+    remote = {
+        r.removeprefix("origin/")
+        for r in run(
+            ["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"],
+            repo_dir,
+        ).split()
+    }
+    problems = conflicts(slug, labels, worktree, branch, local, remote)
+    if problems:
+        raise SpawnError("refused: " + "; ".join(problems), EXIT_REFUSED)
+
+    created_anything = False
+    workspace_id: str | None = None
+    try:
+        run(
+            [
+                "git",
+                "worktree",
+                "add",
+                "-q",
+                "--no-track",
+                "-b",
+                branch,
+                str(worktree),
+                base,
+            ],
+            repo_dir,
+        )
+        created_anything = True
+        run(["git", "config", f"branch.{branch}.remote", "origin"], repo_dir)
+        run(
+            ["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"],
+            repo_dir,
+        )
+        log(f"worktree {worktree} on {branch} from {base}")
+
+        setup = None if args.no_bootstrap else find_setup(worktree, repo_dir)
+        if setup:
+            log(f"running {setup} ...")
+            proc = subprocess.run(
+                ["bash", str(setup), str(worktree)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-15:])
+                raise SpawnError(
+                    f"setup script failed ({proc.returncode}); no agent started:\n{tail}"
+                )
+            log("setup done")
+        elif not args.no_bootstrap:
+            log("no setup script in this repo; skipped")
+
+        created = run_json(
+            [
+                "herdr",
+                "workspace",
+                "create",
+                "--cwd",
+                str(worktree),
+                "--label",
+                slug,
+                "--env",
+                f"CLAUDE_CONFIG_DIR={config_dir}",
+                "--no-focus",
+            ]
+        )["result"]
+        workspace_id = created["workspace"]["workspace_id"]
+        pane = created["root_pane"]["pane_id"]
+        log(f"workspace {slug} ({workspace_id})")
+        retry_start_race(lambda: run(start_command(slug, pane, args.model)))
+        run(["herdr", "agent", "wait", slug, "--until", "idle", "--timeout", "60000"])
+        run(["herdr", "agent", "prompt", slug, brief])
+        log(f"agent {slug} started ({args.model}, auto) and briefed from {brief_path}")
+        log(
+            f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
+        )
+        log(f"tear down:   {teardown_command(worktree, slug, with_label=True)}")
+        return 0
+    except BaseException:
+        if created_anything:
+            cmd = teardown_command(worktree, slug, with_label=workspace_id is not None)
+            log(f"kept what was created; tear down with: {cmd}")
+        raise
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "slug",
+        help="names the workspace, the agent and the worktree (<repo>-wt-<slug>)",
+    )
+    ap.add_argument(
+        "--brief",
+        required=True,
+        help="file whose contents are the worker's first prompt",
+    )
+    ap.add_argument("--branch", help="new branch (default feat/<slug>)")
+    ap.add_argument(
+        "--base",
+        help="start point (default: origin's default branch, e.g. origin/development)",
+    )
+    ap.add_argument(
+        "--repo-dir", help="main checkout (default: the cwd's main checkout)"
+    )
+    ap.add_argument(
+        "--config-dir",
+        help="CLAUDE_CONFIG_DIR for the worker (default: $CLAUDE_CONFIG_DIR or ~/.claude)",
+    )
+    ap.add_argument("--model", default="opus")
+    ap.add_argument(
+        "--no-bootstrap", action="store_true", help="skip the repo's setup script"
+    )
+    args = ap.parse_args(argv)
+    try:
+        return spawn(args)
+    except SpawnError as exc:
+        log(f"FATAL {exc}")
+        return exc.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
