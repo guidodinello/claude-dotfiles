@@ -20,6 +20,9 @@ Every check runs before any action. Refused (exit 2) when:
   - WORKTREE is a detached HEAD whose commit is on no branch (removing it would lose the
     commits) and --force is not set
   - --label matches two or more workspaces, or none (none is allowed with --force)
+  - a herdr agent whose cwd is inside WORKTREE is working or blocked (the worker, or
+    a reviewer, is still busy: a merged PR does not mean its session is done) and
+    --force is not set
   - the resolved workspace is the one running this script ($HERDR_WORKSPACE_ID), or
     HERDR_ENV=1 but HERDR_WORKSPACE_ID is unset (fail closed)
 
@@ -47,7 +50,7 @@ Actions, in order:
      the local branch tip. -D is needed because squash merges make `branch -d` refuse.
      A detached HEAD has no branch. Remote branches are never deleted.
 
---force skips the uncommitted-changes check, the unreachable-detached-HEAD check and the
+--force skips the uncommitted-changes check, the busy-agent check, the unreachable-detached-HEAD check and the
 "no workspace with that label" refusal. It does not skip the other refusals.
 
 If step 3 fails after step 1 closed the workspace, rerun without --label (a rerun with
@@ -161,6 +164,7 @@ def plan(
     in_herdr: bool = False,
     head_reachable: bool = True,
     repo_hook: str | None = None,
+    busy_agents: list[str] | None = None,
 ) -> list[tuple[str, ...]]:
     """Return the ordered actions, or raise TeardownError(code=EXIT_REFUSED). No I/O."""
     paths = [str(Path(w["path"]).resolve()) for w in worktrees]
@@ -173,6 +177,12 @@ def plan(
         raise TeardownError("the cwd is inside the worktree; run from the main checkout", EXIT_REFUSED)
     if dirty and not force:
         raise TeardownError(f"worktree has uncommitted changes (use --force): {', '.join(dirty[:5])}", EXIT_REFUSED)
+    if busy_agents and not force:
+        raise TeardownError(
+            f"herdr agents in the worktree are still busy: {', '.join(busy_agents)}; "
+            "wait until they are idle (or use --force)",
+            EXIT_REFUSED,
+        )
     entry = worktrees[paths.index(resolved)]
     if entry["branch"] is None and not head_reachable and not force:
         raise TeardownError("detached HEAD is on no branch; removing it would lose commits (use --force)", EXIT_REFUSED)
@@ -225,6 +235,29 @@ def list_workspaces() -> list[dict[str, Any]]:
         raise TeardownError(f"unexpected `herdr workspace list` output: {out[:200]}") from exc
 
 
+BUSY = ("working", "blocked")
+
+
+def busy_agents_in(agents: list[dict[str, Any]], target: str) -> list[str]:
+    """'name (status)' for each herdr agent whose cwd is inside target and is busy."""
+    busy = []
+    for agent in agents:
+        cwd = str(agent.get("foreground_cwd") or agent.get("cwd") or "")
+        if cwd and is_inside(cwd, target) and agent.get("agent_status") in BUSY:
+            busy.append(f"{agent.get('name') or agent.get('pane_id')} ({agent['agent_status']})")
+    return busy
+
+
+def list_agents() -> list[dict[str, Any]]:
+    if shutil.which("herdr") is None:
+        return []
+    out = run(["herdr", "agent", "list"])
+    try:
+        return json.loads(out)["result"]["agents"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise TeardownError(f"unexpected `herdr agent list` output: {out[:200]}") from exc
+
+
 def gather(args: argparse.Namespace) -> dict[str, Any]:
     target = str(Path(args.worktree).resolve())
     worktrees = parse_worktree_list(run(["git", "worktree", "list", "--porcelain"]))
@@ -267,6 +300,7 @@ def gather(args: argparse.Namespace) -> dict[str, Any]:
         "in_herdr": os.environ.get("HERDR_ENV") == "1",
         "head_reachable": head_reachable,
         "repo_hook": repo_hook,
+        "busy_agents": [] if args.force else busy_agents_in(list_agents(), target),
     }
 
 
