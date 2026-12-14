@@ -129,7 +129,7 @@ Copy **only the one file named by `--seed`** — never the whole directory it li
 
 ### Dependencies (lockfile-driven)
 
-Make sure dependency trees are usable before any inner skill runs typecheck, lint or tests. Detect them from the lockfiles instead of hard-coding paths: for each tracked lockfile, symlink the dependency directory from `ORIGIN_CWD` when the lockfile is byte-identical there (instant, and an identical lockfile guarantees identical resolved deps), otherwise install fresh.
+Make sure dependency trees are usable before any inner skill runs typecheck, lint or tests. Detect them from the lockfiles instead of hard-coding paths: for each tracked Node lockfile, symlink the dependency directory from `ORIGIN_CWD` when the lockfile is byte-identical there (instant, and an identical lockfile guarantees identical resolved deps), otherwise install fresh. A Python venv is never linked: `uv sync` installs the project in editable mode, so the origin's `.venv` points at the origin's sources and a linked one would run the origin's code, not the worktree's. `uv sync` hardlinks from uv's cache, so a fresh one is cheap.
 
 Two guards keep this cheap on a small disk:
 
@@ -147,7 +147,7 @@ while IFS= read -r lock; do
     pnpm-lock.yaml)    dep=node_modules; node=1; install="pnpm install --frozen-lockfile --prefer-offline" ;;
     package-lock.json) dep=node_modules; node=1; install="npm ci --prefer-offline" ;;
     yarn.lock)         dep=node_modules; node=1; install="yarn install --frozen-lockfile --prefer-offline" ;;
-    uv.lock)           dep=.venv;        node=0; install="uv sync" ;;
+    uv.lock)           dep=.venv;        node=0; install="uv sync --frozen" ;;
     *) continue ;;  # unknown lockfile: leave it to the inner skill
   esac
   if [ "$node" = 1 ]; then
@@ -158,8 +158,9 @@ while IFS= read -r lock; do
     done <<< "$NODE_DIRS"
     [ "$needs" = 1 ] || { echo "skipped $dir: task does not touch it (set NODE_DIRS=$dir to set it up)"; continue; }
   fi
-  [ -e "$dir/$dep" ] && continue   # already present
-  if cmp -s "${ORIGIN_CWD}/$lock" "$lock" && [ -d "${ORIGIN_CWD}/$dir/$dep" ]; then
+  [ -L "$dir/$dep" ] && [ "$node" = 0 ] && rm "$dir/$dep"   # a venv linked by an older run
+  [ -e "$dir/$dep" ] && continue
+  if [ "$node" = 1 ] && cmp -s "${ORIGIN_CWD}/$lock" "$lock" && [ -d "${ORIGIN_CWD}/$dir/$dep" ]; then
     ln -s "${ORIGIN_CWD}/$dir/$dep" "$dir/$dep"
   else
     free_gb=$(( $(df -Pk "$dir" | awk 'NR==2 {print $4}') / 1048576 ))
@@ -173,7 +174,7 @@ done < <(git ls-files '*pnpm-lock.yaml' '*package-lock.json' '*yarn.lock' '*uv.l
 
 pnpm already hardlinks from its shared store (`pnpm store path`), so `du` on a worktree's `node_modules` overstates its real cost; the expensive part is the install run itself, which is why it is gated above.
 
-A symlinked `node_modules` or `.venv` is shared with the origin checkout: don't run an install or `uv sync` inside the worktree for it without first replacing the symlink with a real directory. Teardown unlinks these symlinks and never touches the origin's directory.
+A symlinked `node_modules` is shared with the origin checkout: don't run an install inside the worktree for it without first replacing the symlink with a real directory. Teardown unlinks these symlinks and never touches the origin's directory.
 
 ### Per-repo setup hook (`.claude/skills/in-worktree/scripts/bootstrap-worktree.sh`)
 
