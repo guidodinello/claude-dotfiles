@@ -187,7 +187,7 @@ bash <repo>/.claude/skills/in-worktree/scripts/bootstrap-worktree.sh <abs-worktr
 herdr workspace create --cwd <abs-worktree> …; herdr agent start …  # 3. start the agent
 ```
 
-herdr has no "Setup Script" field (Orca does), so the order above is the caller's job: the spawning orchestrator (use [`scripts/spawn_worker.py`](#spawning-a-worker-session), which runs all three steps), or this skill in Step 2. Stop and report if the script fails; do not start the agent on a half-set-up worktree. The setup script must be idempotent and must refuse the main checkout. The teardown script must be idempotent too: rerunning `teardown.py` after a failed removal runs it again.
+herdr has no "Setup Script" field (Orca does), so the order above is the caller's job: the spawning orchestrator (use [`scripts/spawn_worker.py`](#spawning-a-worker-session), which runs all three steps unless told to skip the setup script), or this skill in Step 2. Stop and report if the script fails; do not start the agent on a half-set-up worktree. The setup script must be idempotent and must refuse the main checkout. The teardown script must be idempotent too: rerunning `teardown.py` after a failed removal runs it again.
 
 The matching teardown runs from `teardown.py`, before it removes the worktree (see [Teardown](#teardown)). What the pair sets up, and how to use it, is documented in the script headers and the repo's own docs.
 
@@ -221,22 +221,13 @@ The script's docstring (`<skill-dir>/../../scripts/py -I <skill-dir>/scripts/tea
 
 ## Spawning a worker session
 
-To hand a task to a separate implementer session in herdr, as opposed to running a skill in this one, use `scripts/spawn_worker.py`. It does the setup-hook order above in one checked command:
+To hand a task to a separate implementer session in herdr, as opposed to running a skill in this one, use `scripts/spawn_worker.py`:
 
 ```bash
-<skill-dir>/../../scripts/py -I <skill-dir>/scripts/spawn_worker.py <slug> --brief <file> \
-  [--branch feat/<slug>] [--base origin/development] [--model opus] [--no-bootstrap]
+<skill-dir>/../../scripts/py -I <skill-dir>/scripts/spawn_worker.py <slug> --brief <file>
 ```
 
-Run it from any checkout of the repo:
-
-- **Refuses** (exit 2, nothing created) outside herdr, on a bad slug or an empty brief, or when the workspace label, the worktree path `<repo>-wt-<slug>` or the branch (local or on origin) already exists.
-- **Creates** the worktree off origin's default branch.
-- **Runs the repo's setup script synchronously.** If it fails, no agent is started.
-- **Starts Claude** in herdr workspace `<slug>`, with `CLAUDE_CONFIG_DIR` from the caller, `--model opus` and `--permission-mode auto`. Not plan mode: an orchestrator cannot answer a worker's plan-approval prompt, so put the reviewed plan or a detailed brief in the file.
-- **Sends the brief file as one argument,** so no shell expands backticks or `$` in it.
-
-It does not wait: an idle pane is not a finished task. Follow the PR the worker opens instead (`babysit-prs`'s `watch.py`). It prints the read command and the exact `teardown.py` command. On a failure after the worktree exists, it keeps everything and prints that same teardown command. The docstring (`--help`) owns the details and exit codes. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_spawn_worker.py`.
+It does not wait: an idle pane is not a finished task, so follow the PR the worker opens with `babysit-prs`'s `watch.py`. It prints the teardown command, also on failure. `--help` owns the steps, refusals, options, defaults and exit codes. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_spawn_worker.py`.
 
 ## Notes
 

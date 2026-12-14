@@ -76,9 +76,14 @@ class Paths(unittest.TestCase):
             self.assertEqual(sw.find_setup(wt, str(main)), wt / sw.SETUP_REL)
 
     def test_teardown_command_names_worktree_and_label(self) -> None:
-        cmd = sw.teardown_command(Path("/r/fitted-wt-fix-1"), "fix-1")
+        cmd = sw.teardown_command(Path("/r/fitted-wt-fix-1"), "fix-1", with_label=True)
         self.assertIn("teardown.py /r/fitted-wt-fix-1 --label fix-1", cmd)
         self.assertIn(" -I ", cmd)
+
+    def test_teardown_command_omits_label_before_the_workspace_exists(self) -> None:
+        cmd = sw.teardown_command(Path("/r/fitted-wt-fix-1"), "fix-1", with_label=False)
+        self.assertTrue(cmd.endswith("teardown.py /r/fitted-wt-fix-1"))
+        self.assertNotIn("--label", cmd)
 
 
 class StartCommand(unittest.TestCase):

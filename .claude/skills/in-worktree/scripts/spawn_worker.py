@@ -8,12 +8,14 @@ The recipe the orchestrator used to type by hand, in one checked command:
 
   1. refuse what would collide: not in herdr, a bad slug, an empty brief, or an
      existing workspace label, worktree path or branch (local or on origin)
-  2. git fetch, then a worktree at <main-parent>/<repo>-wt-<SLUG> on a new branch
-     (default feat/<SLUG>) from --base (default: origin's default branch)
+  2. git fetch --prune, then a worktree at <main-parent>/<repo>-wt-<SLUG> on a new
+     branch (default feat/<SLUG>) from --base (default: origin's default branch).
+     The branch is set to push to origin/<branch>, not to track the base
   3. the repo's setup script, synchronously, when it has one:
      `bash .claude/skills/in-worktree/scripts/bootstrap-worktree.sh <worktree>`
      (the worktree's copy, else the main checkout's). On failure nothing is started:
-     no agent ever works in a half-set-up worktree
+     no agent ever works in a half-set-up worktree (unless --no-bootstrap, which
+     skips it on purpose)
   4. herdr workspace SLUG with CLAUDE_CONFIG_DIR set, Claude started in it with
      --model MODEL (default opus) --permission-mode auto. Auto, not plan: the
      orchestrator cannot answer a plan-approval prompt for the worker, so a
@@ -26,7 +28,8 @@ It does not wait for the worker: an idle pane is not a finished task. Watch the 
 the worker opens (babysit-prs watch.py), or `herdr agent wait SLUG --until idle` as
 a wake signal only. Tear the worker down with the command it prints (teardown.py:
 closes the workspace, runs the repo's teardown hook, removes the worktree, deletes
-the branch once its PR merged).
+the branch once its PR merged). The command carries --label only once the herdr
+workspace exists; teardown.py refuses a label no workspace has.
 
 Run it from any checkout of the repo (or pass --repo-dir); it prints one
 `HH:MM:SS text` line per step.
@@ -160,9 +163,10 @@ def find_setup(worktree: Path, repo_dir: str) -> Path | None:
     return None
 
 
-def teardown_command(worktree: Path, slug: str) -> str:
+def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
     launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
-    return f"{launcher} -I {TEARDOWN} {worktree} --label {slug}"
+    cmd = f"{launcher} -I {TEARDOWN} {worktree}"
+    return f"{cmd} --label {slug}" if with_label else cmd
 
 
 def start_command(slug: str, pane: str, model: str) -> list[str]:
@@ -219,7 +223,7 @@ def spawn(args: argparse.Namespace) -> int:
     branch = args.branch or f"feat/{slug}"
     worktree = worktree_path(repo_dir, slug)
 
-    run(["git", "fetch", "-q", "origin"], repo_dir)
+    run(["git", "fetch", "-q", "--prune", "origin"], repo_dir)
     base = args.base or default_base(repo_dir)
     labels = {
         str(w.get("label", ""))
@@ -242,12 +246,28 @@ def spawn(args: argparse.Namespace) -> int:
         raise SpawnError("refused: " + "; ".join(problems), EXIT_REFUSED)
 
     created_anything = False
+    workspace_id: str | None = None
     try:
         run(
-            ["git", "worktree", "add", "-q", "-b", branch, str(worktree), base],
+            [
+                "git",
+                "worktree",
+                "add",
+                "-q",
+                "--no-track",
+                "-b",
+                branch,
+                str(worktree),
+                base,
+            ],
             repo_dir,
         )
         created_anything = True
+        run(["git", "config", f"branch.{branch}.remote", "origin"], repo_dir)
+        run(
+            ["git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}"],
+            repo_dir,
+        )
         log(f"worktree {worktree} on {branch} from {base}")
 
         setup = None if args.no_bootstrap else find_setup(worktree, repo_dir)
@@ -292,13 +312,12 @@ def spawn(args: argparse.Namespace) -> int:
         log(
             f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
         )
-        log(f"tear down:   {teardown_command(worktree, slug)}")
+        log(f"tear down:   {teardown_command(worktree, slug, with_label=True)}")
         return 0
     except BaseException:
         if created_anything:
-            log(
-                f"kept what was created; tear down with: {teardown_command(worktree, slug)}"
-            )
+            cmd = teardown_command(worktree, slug, with_label=workspace_id is not None)
+            log(f"kept what was created; tear down with: {cmd}")
         raise
 
 
