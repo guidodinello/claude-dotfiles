@@ -164,5 +164,41 @@ class Refusals(unittest.TestCase):
                 run.assert_not_called()
 
 
+class Gotchas(unittest.TestCase):
+    def write(self, root: Path, text: str) -> Path:
+        path = root / sw.GOTCHAS_REL
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_the_main_checkout_copy_wins_over_the_worktree_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as main, tempfile.TemporaryDirectory() as wt:
+            self.write(Path(wt), "committed")
+            mine = self.write(Path(main), "with an uncommitted lesson")
+            self.assertEqual(mine, sw.find_gotchas(Path(wt), main))
+
+    def test_no_gotchas_file_leaves_the_brief_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as main, tempfile.TemporaryDirectory() as wt:
+            self.assertIsNone(sw.find_gotchas(Path(wt), main))
+        self.assertEqual("do X", sw.with_gotchas("do X", None))
+
+    def test_gotchas_are_appended_under_a_heading(self) -> None:
+        with tempfile.TemporaryDirectory() as main:
+            path = self.write(Path(main), "- yt-dlp needs --js-runtimes node\n")
+            brief = sw.with_gotchas("do X", path)
+        self.assertTrue(brief.startswith("do X\n\n## Project gotchas (from "))
+        self.assertTrue(brief.endswith("- yt-dlp needs --js-runtimes node"))
+
+
+class StartupError(unittest.TestCase):
+    def test_a_blocked_startup_points_at_the_trust_dialog(self) -> None:
+        exc = sw.startup_error(sw.SpawnError("herdr agent start failed (1): agent_not_ready"))
+        self.assertIn("folder-trust dialog", str(exc))
+
+    def test_other_errors_pass_through(self) -> None:
+        original = sw.SpawnError("something else")
+        self.assertIs(original, sw.startup_error(original))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,12 +20,15 @@ The recipe the orchestrator used to type by hand, in one checked command:
      skips it on purpose)
   4. herdr workspace SLUG with CLAUDE_CONFIG_DIR set, Claude started in it with
      --model MODEL (default opus) --permission-mode MODE (default auto). With
-     auto, put the reviewed plan or a detailed brief in FILE. Any other mode
-     (plan, acceptEdits, default) makes the worker stop for prompts that only the
-     user can answer in its pane (the orchestrator cannot), so use one only when
-     the user will
-  5. the brief, read from FILE and sent as one argument (no shell sees it, so
-     backticks and $ in it stay literal)
+     auto, put a detailed brief in FILE: the worker codes it without a review.
+     With plan, the worker stops at its plan and the orchestrator reads, revises
+     and approves it with worker_plan.py (the plan gate). acceptEdits and default
+     make the worker stop for prompts that only the user can answer in its pane,
+     so use one only when the user will
+  5. the brief, read from FILE, plus the repo's gotchas file when it has one
+     (.claude/skills/in-worktree/gotchas.md, the main checkout's copy, else the
+     worktree's), sent as one argument (no shell sees it, so backticks and $ in it
+     stay literal)
 
 It does not wait for the worker: an idle pane is not a finished task, and a worker
 told to "tell me" only prints in its own pane. Arm the printed `watch it:` command
@@ -62,7 +65,9 @@ EXIT_MISSING_TOOL = 3
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 SETUP_REL = Path(".claude/skills/in-worktree/scripts/bootstrap-worktree.sh")
+GOTCHAS_REL = Path(".claude/skills/in-worktree/gotchas.md")
 TEARDOWN = Path(__file__).resolve().parent / "teardown.py"
+WORKER_PLAN = Path(__file__).resolve().parent / "worker_plan.py"
 WATCH = Path(__file__).resolve().parents[2] / "babysit-prs" / "scripts" / "watch.py"
 PY_LAUNCHER = (
     Path(__file__).resolve().parents[3] / "scripts" / "py"
@@ -172,6 +177,44 @@ def find_setup(worktree: Path, repo_dir: str) -> Path | None:
 
 
 DEFAULT_PERMISSION_MODE = "auto"
+
+
+def find_gotchas(worktree: Path, repo_dir: str) -> Path | None:
+    """The main checkout's copy first: it may hold lessons not committed yet."""
+    for root in (Path(repo_dir), worktree):
+        if (root / GOTCHAS_REL).is_file():
+            return root / GOTCHAS_REL
+    return None
+
+
+def with_gotchas(brief: str, gotchas: Path | None) -> str:
+    if gotchas is None:
+        return brief
+    text = gotchas.read_text(encoding="utf-8").strip()
+    if not text:
+        return brief
+    return f"{brief}\n\n## Project gotchas (from {gotchas})\n\n{text}"
+
+
+def plan_gate_commands(slug: str) -> list[str]:
+    launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
+    base = f"{launcher} -I {WORKER_PLAN}"
+    return [
+        f"{base} show {slug}",
+        f"{base} approve {slug} --sha <sha>",
+        f"{base} revise {slug} --sha <sha> '<one line>' (or --file FILE)",
+    ]
+
+
+def startup_error(exc: SpawnError) -> SpawnError:
+    """Explain the usual reason a fresh worker is blocked during startup."""
+    if "agent_not_ready" not in str(exc):
+        return exc
+    return SpawnError(
+        f"{exc}\nThe worker is blocked at startup, usually by Claude Code's folder-trust "
+        "dialog for a repo it has not seen. Trusting a repo is the user's call: ask them "
+        "to answer it in the worker's pane, then send the brief with herdr agent prompt."
+    )
 
 
 def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
@@ -323,14 +366,23 @@ def spawn(args: argparse.Namespace) -> int:
         workspace_id = created["workspace"]["workspace_id"]
         pane = created["root_pane"]["pane_id"]
         log(f"workspace {slug} ({workspace_id})")
-        retry_start_race(
-            lambda: run(start_command(slug, pane, args.model, args.permission_mode))
-        )
+        try:
+            retry_start_race(
+                lambda: run(start_command(slug, pane, args.model, args.permission_mode))
+            )
+        except SpawnError as exc:
+            raise startup_error(exc) from exc
         run(["herdr", "agent", "wait", slug, "--until", "idle", "--timeout", "60000"])
-        run(["herdr", "agent", "prompt", slug, brief])
+        gotchas = find_gotchas(worktree, repo_dir)
+        run(["herdr", "agent", "prompt", slug, with_gotchas(brief, gotchas)])
         log(
             f"agent {slug} started ({args.model}, {args.permission_mode}) and briefed from {brief_path}"
+            + (f" plus {gotchas}" if gotchas else "")
         )
+        if args.permission_mode == "plan":
+            log("plan gate:   when watch prints AGENT " + slug + " working->blocked:")
+            for cmd in plan_gate_commands(slug):
+                log(f"             {cmd}")
         log(
             f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
         )
@@ -379,9 +431,10 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_PERMISSION_MODE,
         choices=["auto", "plan", "acceptEdits", "default"],
         help=(
-            f"worker permission mode (default {DEFAULT_PERMISSION_MODE}). Any other mode "
-            "makes the worker stop for prompts that only the user can answer in its "
-            "pane (the orchestrator cannot), so use one only when the user will"
+            f"worker permission mode (default {DEFAULT_PERMISSION_MODE}). plan: the worker "
+            "stops at its plan, and the orchestrator approves it with worker_plan.py. "
+            "acceptEdits and default make the worker stop for prompts that only the user "
+            "can answer in its pane, so use one only when the user will"
         ),
     )
     ap.add_argument(
