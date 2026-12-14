@@ -34,6 +34,14 @@ per-repo script (project constants, stack-specific steps)
 - Projects **source** the installed `lib.sh`, never copy it, so a fix reaches every project at once. The dotfiles `sync.sh` installs per-file symlinks into `~/.claude/skills/`, so a new file in this skill appears there only after `./sync.sh` is re-run.
 - `WORKTREE_BOOTSTRAP_LIB` overrides the lib path (used by the self-check and when testing an unmerged lib).
 
+### Triggers other than Orca
+
+The per-repo script does not care what calls it: it takes the worktree as `$ORCA_WORKTREE_PATH`, as `$1` where the script forwards it, or as `$PWD`. On a machine with herdr instead of Orca, the `freethinkel.worktree-hooks` herdr plugin runs a command per project when a worktree is created or removed, from one machine-local YAML file (`$(herdr plugin config-dir freethinkel.worktree-hooks)/config.yml`, with `$MAIN` and `$WORKTREE` in the environment). Keep that file local: its `dir:` paths are absolute, and the other machine may run Orca. Three plugin behaviors limit what belongs in it:
+
+- `removed:` fires only for `herdr worktree remove`, not for `git worktree remove`, so anything a `created:` step starts (a compose stack) leaks when a script removes the worktree. Put only steps with nothing to tear down (dependency installs, links) in `created:`, and keep stacks as an explicit step of the flow that also tears them down.
+- It runs in the herdr server's environment, so an env var set by the caller does not reach it.
+- It runs once per checkout path, and returns before the caller's agent starts working only by chance: a scripted flow that needs the setup done runs the script itself, synchronously (the script is safe to re-run).
+
 ## Hard Rules
 
 - **Safe to re-run.** Every step checks before acting: copy only when missing, isolate ports only when the env file is not already isolated, install only when deps are absent, append an exclude pattern only once. Re-running is how an old worktree picks up a fix.
