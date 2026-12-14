@@ -158,8 +158,8 @@ while IFS= read -r lock; do
     done <<< "$NODE_DIRS"
     [ "$needs" = 1 ] || { echo "skipped $dir: task does not touch it (set NODE_DIRS=$dir to set it up)"; continue; }
   fi
-  [ -L "$dir/$dep" ] && [ "$link" = 0 ] && rm "$dir/$dep"   # linked by an older version of this block
-  [ -e "$dir/$dep" ] && continue
+  # skip when present, except a symlink that link=0 must replace (linked by an older version of this block)
+  if [ -e "$dir/$dep" ] && ! { [ -L "$dir/$dep" ] && [ "$link" = 0 ]; }; then continue; fi
   if [ "$link" = 1 ] && cmp -s "${ORIGIN_CWD}/$lock" "$lock" && [ -d "${ORIGIN_CWD}/$dir/$dep" ]; then
     ln -s "${ORIGIN_CWD}/$dir/$dep" "$dir/$dep"
   else
@@ -167,6 +167,7 @@ while IFS= read -r lock; do
     if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
       echo "WARNING: only ${free_gb} GB free (< ${MIN_FREE_GB}); skipped install in $dir"; continue
     fi
+    [ -L "$dir/$dep" ] && rm "$dir/$dep"   # stale legacy link, removed only once an install will run
     (cd "$dir" && eval "$install")   # eval: zsh would not split $install into words
   fi
 done < <(git ls-files '*pnpm-lock.yaml' '*package-lock.json' '*yarn.lock' '*uv.lock')
