@@ -213,6 +213,8 @@ After the inner skill finishes, report:
 
 `scripts/teardown.py WORKTREE [--label LABEL] [--force] [--dry-run]` (stdlib Python, run with `<skill-dir>/../../scripts/py -I`; path relative to this skill's directory). Run it from the main checkout or the orchestrator, never from inside the worktree or from the herdr workspace being closed. Start with `--dry-run` to see the plan.
 
+**Not `herdr worktree remove`.** Worktrees from this skill and `spawn_worker.py` are plain `git worktree add` checkouts, so herdr refuses them ("not a Herdr-managed worktree checkout"). Use `teardown.py`.
+
 **`herdr workspace close` takes a workspace id, not a label.** Closing by label fails silently. The script resolves the id from the label and verifies the close.
 
 If the repo ships `.claude/skills/in-worktree/scripts/teardown-worktree.sh`, `teardown.py` runs it before removing the worktree; the lookup, the position in the action order, the no-`--label` caveat and the recovery if the removal fails are owned by the docstring (step 1b). Read the hook's logged output: a hook that could not clean up leaves the resources behind and has to be re-run by hand.
