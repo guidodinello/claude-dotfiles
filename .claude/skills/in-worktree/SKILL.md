@@ -1,6 +1,6 @@
 ---
 name: in-worktree
-description: 'Trigger: run a skill in a worktree, isolate this, on the side, run it on the PR branch, work in parallel without touching my working tree. Runs another skill in an isolated git worktree (fresh or PR branch), optionally seeded with a local file.'
+description: 'Trigger: run a skill in a worktree, isolate this, on the side, run it on the PR branch, work in parallel without touching my working tree; spawn a worker, hand implementation to a new agent, start an implementer session in herdr. Runs another skill in an isolated git worktree (fresh or PR branch), optionally seeded with a local file; spawn_worker.py starts a herdr worker session in its own worktree.'
 ---
 
 # In Worktree

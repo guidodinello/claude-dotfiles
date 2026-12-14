@@ -64,6 +64,11 @@ class Paths(unittest.TestCase):
             sw.worktree_path("/r/fitted", "fix-1"), Path("/r/fitted-wt-fix-1")
         )
 
+    def test_worktree_root_puts_the_worktree_under_it(self) -> None:
+        self.assertEqual(
+            sw.worktree_path("/r/fitted", "fix-1", "/c/wts"), Path("/c/wts/fix-1")
+        )
+
     def test_setup_prefers_the_worktrees_copy_then_the_main_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             wt, main = Path(tmp, "wt"), Path(tmp, "main")
@@ -94,6 +99,10 @@ class StartCommand(unittest.TestCase):
             cmd[cmd.index("--") + 1 :], ["--model", "opus", "--permission-mode", "auto"]
         )
         self.assertIn("w1:p1", cmd)
+
+    def test_permission_mode_is_passed_through(self) -> None:
+        cmd = sw.start_command("fix-1", "w1:p1", "opus", "plan")
+        self.assertEqual(cmd[-2:], ["--permission-mode", "plan"])
 
 
 class StartRace(unittest.TestCase):
