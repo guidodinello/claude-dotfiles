@@ -27,9 +27,11 @@ The recipe the orchestrator used to type by hand, in one checked command:
   5. the brief, read from FILE and sent as one argument (no shell sees it, so
      backticks and $ in it stay literal)
 
-It does not wait for the worker: an idle pane is not a finished task. Watch the PR
-the worker opens (babysit-prs watch.py), or `herdr agent wait SLUG --until idle` as
-a wake signal only. Tear the worker down with the command it prints (teardown.py:
+It does not wait for the worker: an idle pane is not a finished task, and a worker
+told to "tell me" only prints in its own pane. Arm the printed `watch it:` command
+(babysit-prs watch.py) in the background right away, re-arm it after each event,
+and add `--pr N` once the worker opens its PR. `herdr agent wait SLUG --until idle`
+is a wake signal only; its --timeout is in milliseconds. Tear the worker down with the command it prints (teardown.py:
 closes the workspace, runs the repo's teardown hook, removes the worktree, deletes
 the branch once its PR merged). The command carries --label only once the herdr
 workspace exists; teardown.py refuses a label no workspace has.
@@ -61,6 +63,7 @@ EXIT_MISSING_TOOL = 3
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 SETUP_REL = Path(".claude/skills/in-worktree/scripts/bootstrap-worktree.sh")
 TEARDOWN = Path(__file__).resolve().parent / "teardown.py"
+WATCH = Path(__file__).resolve().parents[2] / "babysit-prs" / "scripts" / "watch.py"
 PY_LAUNCHER = (
     Path(__file__).resolve().parents[3] / "scripts" / "py"
 )  # <config>/scripts/py when installed
@@ -175,6 +178,13 @@ def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
     launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
     cmd = f"{launcher} -I {TEARDOWN} {worktree}"
     return f"{cmd} --label {slug}" if with_label else cmd
+
+
+def watch_command(slug: str) -> str:
+    """The durable wake signal for this worker: run it in the background, re-arm
+    after each event, and add --pr N once the worker opens its PR."""
+    launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
+    return f"{launcher} -I {WATCH} --agent {slug} --exit-on-first-event"
 
 
 def start_command(slug: str, pane: str, model: str, mode: str) -> list[str]:
@@ -324,6 +334,7 @@ def spawn(args: argparse.Namespace) -> int:
         log(
             f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
         )
+        log(f"watch it:    {watch_command(slug)}")
         log(f"tear down:   {teardown_command(worktree, slug, with_label=True)}")
         return 0
     except BaseException:
