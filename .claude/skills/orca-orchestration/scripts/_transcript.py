@@ -114,6 +114,8 @@ def state(transcript):
 
 
 def latest_plan(transcript):
+    """The newest non-empty ExitPlanMode plan. Claude Code also writes ExitPlanMode rows
+    with an empty input, so an empty one never replaces a plan already found."""
     plan = None
     for r in rows(transcript):
         m = r.get("message") or {}
@@ -121,7 +123,9 @@ def latest_plan(transcript):
             continue
         for b in m.get("content") or []:
             if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "ExitPlanMode":
-                plan = (b.get("input") or {}).get("plan")
+                text = (b.get("input") or {}).get("plan")
+                if text:
+                    plan = text
     return plan
 
 
