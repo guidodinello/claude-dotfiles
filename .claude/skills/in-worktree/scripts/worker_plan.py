@@ -124,7 +124,9 @@ def agent(slug: str) -> dict[str, Any]:
 
 
 def screen(slug: str) -> str:
-    return run(["herdr", "agent", "read", slug, "--source", "recent-unwrapped", "--lines", "60"])
+    # A blocked agent's scrollback cannot be read (herdr: agent_not_idle); the menu is
+    # on the visible screen anyway.
+    return run(["herdr", "agent", "read", slug, "--source", "visible"])
 
 
 def current_plan(cwd: str, config_dir: str | None) -> str:
