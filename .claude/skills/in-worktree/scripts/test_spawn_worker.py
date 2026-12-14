@@ -93,7 +93,7 @@ class Paths(unittest.TestCase):
 
 class StartCommand(unittest.TestCase):
     def test_worker_starts_in_auto_mode_with_the_model(self) -> None:
-        cmd = sw.start_command("fix-1", "w1:p1", "opus")
+        cmd = sw.start_command("fix-1", "w1:p1", "opus", "auto")
         self.assertEqual(cmd[:4], ["herdr", "agent", "start", "fix-1"])
         self.assertEqual(
             cmd[cmd.index("--") + 1 :], ["--model", "opus", "--permission-mode", "auto"]

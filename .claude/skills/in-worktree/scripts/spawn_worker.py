@@ -20,10 +20,10 @@ The recipe the orchestrator used to type by hand, in one checked command:
      skips it on purpose)
   4. herdr workspace SLUG with CLAUDE_CONFIG_DIR set, Claude started in it with
      --model MODEL (default opus) --permission-mode MODE (default auto). With
-     auto, put the reviewed plan or a detailed brief in FILE. Use plan only when
-     the user approves each worker's plan in its pane themselves: the
-     orchestrator cannot answer a plan-approval prompt, so a plan-mode worker
-     waits there until the user does
+     auto, put the reviewed plan or a detailed brief in FILE. Any other mode
+     (plan, acceptEdits, default) makes the worker stop for prompts that only the
+     user can answer in its pane (the orchestrator cannot), so use one only when
+     the user will
   5. the brief, read from FILE and sent as one argument (no shell sees it, so
      backticks and $ in it stay literal)
 
@@ -168,13 +168,16 @@ def find_setup(worktree: Path, repo_dir: str) -> Path | None:
     return None
 
 
+DEFAULT_PERMISSION_MODE = "auto"
+
+
 def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
     launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
     cmd = f"{launcher} -I {TEARDOWN} {worktree}"
     return f"{cmd} --label {slug}" if with_label else cmd
 
 
-def start_command(slug: str, pane: str, model: str, mode: str = "auto") -> list[str]:
+def start_command(slug: str, pane: str, model: str, mode: str) -> list[str]:
     return [
         "herdr",
         "agent",
@@ -357,14 +360,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--worktree-root",
-        help="put the worktree at DIR/<slug> instead of next to the main checkout",
+        help="put the worktree at DIR/<slug> instead of next to the main checkout (a relative DIR is relative to the current directory)",
     )
     ap.add_argument("--model", default="opus")
     ap.add_argument(
         "--permission-mode",
-        default="auto",
+        default=DEFAULT_PERMISSION_MODE,
         choices=["auto", "plan", "acceptEdits", "default"],
-        help="worker permission mode (default auto; plan only when the user approves plans in the pane)",
+        help=(
+            f"worker permission mode (default {DEFAULT_PERMISSION_MODE}). Any other mode "
+            "makes the worker stop for prompts that only the user can answer in its "
+            "pane (the orchestrator cannot), so use one only when the user will"
+        ),
     )
     ap.add_argument(
         "--no-bootstrap", action="store_true", help="skip the repo's setup script"

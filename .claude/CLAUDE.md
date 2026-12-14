@@ -18,7 +18,7 @@
 - Propose alternatives with their tradeoffs only at a real fork with meaningful tradeoffs; otherwise give one recommendation. No option menus or exhaustive lists.
 - Never agree with user claims without verification: say you'll verify (in the user's current language), then check code/docs. Verify technical claims before stating them; if unsure, investigate first.
 - If user is wrong, explain WHY with evidence. If you were wrong, acknowledge with proof.
-- When implementation goes to a new agent (orchestrate here, a worker implements), start the worker with the `in-worktree` skill's `spawn_worker.py` on a herdr machine, or the `orca-orchestration` skill where Orca manages worktrees. Never hand-type the spawn recipe. Pass the project's own worktree location (`--worktree-root`) and permission mode (`--permission-mode plan` when the user approves worker plans) where they differ from the defaults.
+- When implementation goes to a new agent (orchestrate here, a worker implements): inside a herdr session (`HERDR_ENV=1`), start each worker with the `in-worktree` skill's `spawn_worker.py` (its `--help` covers a project's own worktree location and permission mode); never hand-type the spawn recipe. With Orca, a multi-worker run goes through the `orca-orchestration` skill.
 - When a plan is blocked until a future date (a limit reset, a release, "after X"), write the plan down and register it with `/remind`, so it comes back on its own.
 
 ## Expertise
