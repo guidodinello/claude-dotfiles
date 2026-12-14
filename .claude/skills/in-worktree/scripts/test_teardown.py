@@ -259,5 +259,22 @@ class BranchDecisionTests(unittest.TestCase):
         self.assertEqual(make()[-1][0], "keep_branch")
 
 
+class BusyAgentTests(unittest.TestCase):
+    def test_a_busy_agent_in_the_worktree_refuses(self) -> None:
+        self.assertIn("still busy: w (working)", refused(busy_agents=["w (working)"]))
+
+    def test_force_skips_the_busy_agent_check(self) -> None:
+        make(busy_agents=["w (blocked)"], force=True)
+
+    def test_only_busy_agents_inside_the_worktree_count(self) -> None:
+        agents = [
+            {"name": "worker", "cwd": WT, "agent_status": "working"},
+            {"name": "idle-one", "cwd": WT, "agent_status": "idle"},
+            {"name": "elsewhere", "cwd": MAIN, "agent_status": "blocked"},
+            {"name": "deeper", "cwd": "/r/main-wt-x/sub", "foreground_cwd": WT + "/sub", "agent_status": "blocked"},
+        ]
+        self.assertEqual(["worker (working)", "deeper (blocked)"], td.busy_agents_in(agents, WT))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,16 +113,46 @@ def state(transcript):
     return pending, last_text, len(rs)
 
 
+def plans_dir():
+    return os.path.join(os.path.dirname(projects_dir()), "plans")
+
+
 def latest_plan(transcript):
-    plan = None
+    """The plan on the session's plan menu, or None.
+
+    Claude Code keeps the plan in a file under <config>/plans/ and shows that file on the
+    menu. The transcript is not a reliable copy of it: while the menu waits, the
+    ExitPlanMode call has an empty input, and after a revision its `plan` field can still
+    hold the previous plan. So the file wins whenever the transcript names one (an
+    ExitPlanMode planFilePath, or a Write/Edit under <config>/plans/), read as it is now.
+    A non-empty ExitPlanMode `plan` is the fallback, for transcripts without a plan file.
+    """
+    plans = plans_dir() + os.sep
+    text, path = None, None
     for r in rows(transcript):
         m = r.get("message") or {}
         if m.get("role") != "assistant":
             continue
         for b in m.get("content") or []:
-            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "ExitPlanMode":
-                plan = (b.get("input") or {}).get("plan")
-    return plan
+            if not (isinstance(b, dict) and b.get("type") == "tool_use"):
+                continue
+            inp = b.get("input") or {}
+            if b.get("name") == "ExitPlanMode":
+                text = inp.get("plan") or text
+                path = inp.get("planFilePath") or path
+            elif b.get("name") in ("Write", "Edit", "MultiEdit"):
+                candidate = str(inp.get("file_path") or "")
+                if candidate.startswith(plans) and candidate.endswith(".md"):
+                    path = candidate
+    if path:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                content = fh.read()
+            if content:
+                return content
+        except OSError:
+            pass
+    return text
 
 
 def subagent_mtime(transcript):
