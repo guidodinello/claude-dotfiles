@@ -1,5 +1,7 @@
 """Unit tests for worker_plan.py. Run: python3 -I test_worker_plan.py."""
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -103,7 +105,8 @@ class GateTest(unittest.TestCase):
         with mock.patch.object(wp, "gate", return_value=(info, wp.parse_menu(REVISED_MENU), "the plan")), \
              mock.patch.object(wp, "run", side_effect=lambda cmd: sent.append(cmd) or ""), \
              mock.patch.object(wp, "wait_unblocked", return_value="working"):
-            self.assertEqual(0, wp.cmd_approve(args))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, wp.cmd_approve(args))
         self.assertEqual([["herdr", "agent", "send-keys", "w", "1"]], sent)
 
 

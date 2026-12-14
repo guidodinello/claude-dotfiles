@@ -219,7 +219,7 @@ After the inner skill finishes, report:
 
 If the repo ships `.claude/skills/in-worktree/scripts/teardown-worktree.sh`, `teardown.py` runs it before removing the worktree; the lookup, the position in the action order, the no-`--label` caveat and the recovery if the removal fails are owned by the docstring (step 1b). Read the hook's logged output: a hook that could not clean up leaves the resources behind and has to be re-run by hand.
 
-The script's docstring (`<skill-dir>/../../scripts/py -I <skill-dir>/scripts/teardown.py --help`) owns the refusals, the order of actions, `--force` and the exit codes. Two things worth knowing here: the local branch is deleted only when its PR is merged, and `--force` skips the uncommitted-changes check, so use it only when that is intended. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_teardown.py`.
+The script's docstring (`<skill-dir>/../../scripts/py -I <skill-dir>/scripts/teardown.py --help`) owns the refusals, the order of actions, `--force` and the exit codes. Two things worth knowing here: the local branch is deleted only when its PR is merged, and `--force` skips the uncommitted-changes and busy-agent checks, so use it only when that is intended. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_teardown.py`.
 
 ## Spawning a worker session
 
@@ -230,6 +230,26 @@ To hand a task to a separate implementer session in herdr, as opposed to running
 ```
 
 It does not wait: an idle pane is not a finished task, so follow the PR the worker opens with `babysit-prs`'s `watch.py`. It prints the teardown command, also on failure. `--help` owns the steps, refusals, options, defaults and exit codes. Tests: `<skill-dir>/../../scripts/py -I <skill-dir>/scripts/test_spawn_worker.py`.
+
+### Plan gate
+
+Pass `--permission-mode plan` unless the brief is detailed enough to code without a review (exact scope, the decisions already made, a done-when list). The worker then plans and stops; `watch.py` prints `AGENT <slug> working->blocked`. Then:
+
+1. `scripts/worker_plan.py show <slug>`: read the whole plan. It prints a `plan-sha`.
+2. Either `scripts/worker_plan.py revise <slug> --sha <sha> '<one line>'` (or `--file` for longer feedback): the worker re-plans and blocks again, with a new sha, so go back to step 1.
+3. Or `scripts/worker_plan.py approve <slug> --sha <sha>`: the worker codes that plan in auto mode.
+
+Decide or park, as in any review: approve what follows the brief and the decisions already made; ask the user before approving a product, security or supply-chain fork. Run them with `<skill-dir>/../../scripts/py -I`. The docstring owns the refusals (not at the plan menu, sha mismatch) and the exit codes. Tests: `test_worker_plan.py`.
+
+### Project gotchas
+
+A repo can keep worker lessons in `.claude/skills/in-worktree/gotchas.md`: short, project-specific facts a worker would otherwise rediscover (a flag a tool needs, a path that must not be touched, a step CI expects). `spawn_worker.py` appends the file to every brief; the main checkout's copy wins, so a lesson works before it is committed.
+
+When a worker's run teaches something project-specific, add one line to that file. Machine-level facts (a drive, a local tool's config) stay in memory, and lessons about this workflow go into this skill: one home per fact.
+
+### After the PR merges
+
+Tear the worker down with the printed teardown command once its PR is merged **and** its agent is idle. A merged PR does not mean the session is done: the user may still be using it, and `teardown.py` refuses while an agent in the worktree is working or blocked.
 
 ## Notes
 
