@@ -247,6 +247,12 @@ A repo can keep worker lessons in `.claude/skills/in-worktree/gotchas.md`: short
 
 When a worker's run teaches something project-specific, add one line to that file. Machine-level facts (a drive, a local tool's config) stay in memory, and lessons about this workflow go into this skill: one home per fact.
 
+### Review before the merge
+
+A worker's PR gets an independent `/code-review` before it merges. Once the PR is open and CI is green, run the `review it:` command that `spawn_worker.py` printed, in the background, with the PR number. Green CI, your own read of the diff and a Copilot notice that it could not review do not replace it. `babysit-prs` Steps 3 and 4 own what to do with the result; have the worker address the findings.
+
+The reviewer refuses a merged PR, so there is no running it afterwards. In a long session, keep this step in every compaction summary and in any saved "merge without asking" rule: it was once lost that way, and more than ten PRs merged without it.
+
 ### After the PR merges
 
 Tear the worker down with the printed teardown command once its PR is merged **and** its agent is idle. A merged PR does not mean the session is done: the user may still be using it, and `teardown.py` refuses while an agent in the worktree is working or blocked.

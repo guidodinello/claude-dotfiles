@@ -98,6 +98,15 @@ class Paths(unittest.TestCase):
     def test_watch_script_exists_next_to_this_skill(self) -> None:
         self.assertTrue(sw.WATCH.is_file(), sw.WATCH)
 
+    def test_review_command_runs_babysit_prs_reviewer_on_the_workers_account(self) -> None:
+        cmd = sw.review_command("/r/fitted", "/h/.claude-work")
+        self.assertIn("babysit-prs/scripts/spawn_reviewer.py <PR> ", cmd)
+        self.assertTrue(cmd.endswith("--repo-dir /r/fitted --config-dir /h/.claude-work"), cmd)
+        self.assertIn(" -I ", cmd)
+
+    def test_reviewer_script_exists_next_to_this_skill(self) -> None:
+        self.assertTrue(sw.REVIEWER.is_file(), sw.REVIEWER)
+
 
 class StartCommand(unittest.TestCase):
     def test_worker_starts_in_auto_mode_with_the_model(self) -> None:
