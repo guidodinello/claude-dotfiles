@@ -34,7 +34,8 @@ It does not wait for the worker: an idle pane is not a finished task, and a work
 told to "tell me" only prints in its own pane. Arm the printed `watch it:` command
 (babysit-prs watch.py) in the background right away, re-arm it after each event,
 and add `--pr N` once the worker opens its PR. `herdr agent wait SLUG --until idle`
-is a wake signal only; its --timeout is in milliseconds. Tear the worker down with the command it prints (teardown.py:
+is a wake signal only; its --timeout is in milliseconds. Before the PR merges, run the
+printed `review it:` command (SKILL.md, "Review before the merge", says when). Tear the worker down with the command it prints (teardown.py:
 closes the workspace, runs the repo's teardown hook, removes the worktree, deletes
 the branch once its PR merged). The command carries --label only once the herdr
 workspace exists; teardown.py refuses a label no workspace has.
@@ -53,6 +54,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -69,6 +71,7 @@ GOTCHAS_REL = Path(".claude/skills/in-worktree/gotchas.md")
 TEARDOWN = Path(__file__).resolve().parent / "teardown.py"
 WORKER_PLAN = Path(__file__).resolve().parent / "worker_plan.py"
 WATCH = Path(__file__).resolve().parents[2] / "babysit-prs" / "scripts" / "watch.py"
+REVIEWER = WATCH.with_name("spawn_reviewer.py")
 PY_LAUNCHER = (
     Path(__file__).resolve().parents[3] / "scripts" / "py"
 )  # <config>/scripts/py when installed
@@ -230,6 +233,16 @@ def watch_command(slug: str) -> str:
     return f"{launcher} -I {WATCH} --agent {slug} --exit-on-first-event"
 
 
+def review_command(repo_dir: str, config_dir: str) -> str:
+    """The independent review of the PR this worker opens. The PR number is not known yet,
+    so `<PR>` stands for it; the reviewer runs on the worker's account."""
+    launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
+    return (
+        f"{launcher} -I {REVIEWER} <PR> --repo-dir {shlex.quote(repo_dir)} "
+        f"--config-dir {shlex.quote(config_dir)}"
+    )
+
+
 def start_command(slug: str, pane: str, model: str, mode: str) -> list[str]:
     return [
         "herdr",
@@ -387,6 +400,7 @@ def spawn(args: argparse.Namespace) -> int:
             f"read it:     herdr agent read {slug} --source recent-unwrapped --lines 80"
         )
         log(f"watch it:    {watch_command(slug)}")
+        log(f"review it:   {review_command(str(repo_dir), config_dir)}")
         log(f"tear down:   {teardown_command(worktree, slug, with_label=True)}")
         return 0
     except BaseException:
