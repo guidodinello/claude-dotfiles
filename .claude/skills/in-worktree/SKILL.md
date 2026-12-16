@@ -249,9 +249,9 @@ When a worker's run teaches something project-specific, add one line to that fil
 
 ### Review before the merge
 
-A worker's PR gets an independent `/code-review` before it merges. Once the PR is open and CI is green, run the `review it:` command that `spawn_worker.py` printed, in the background, with the PR number. Green CI, your own read of the diff and a Copilot notice that it could not review do not replace it. `babysit-prs` Steps 3 and 4 own what to do with the result; have the worker address the findings.
+A worker's PR gets an independent `/code-review` before it merges. Once the PR is open, not a draft, and CI is green, run the `review it:` command that `spawn_worker.py` printed, in the background, with the PR number. Green CI, your own read of the diff and a Copilot notice that it could not review do not replace it. `babysit-prs` Steps 3 and 4 own what to do with the result. While the worker that wrote the PR is still open, it can address the findings in place of Step 4's separate agent: one or the other, never both on the same branch.
 
-The reviewer refuses a merged PR, so there is no running it afterwards. In a long session, keep this step in every compaction summary and in any saved "merge without asking" rule: it was once lost that way, and more than ten PRs merged without it.
+The reviewer refuses a merged PR, so run it first. In a long session, keep this step in every compaction summary and in any saved "merge without asking" rule: it was once lost that way, and more than ten PRs merged without it.
 
 ### After the PR merges
 

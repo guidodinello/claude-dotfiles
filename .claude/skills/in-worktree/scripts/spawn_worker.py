@@ -34,10 +34,8 @@ It does not wait for the worker: an idle pane is not a finished task, and a work
 told to "tell me" only prints in its own pane. Arm the printed `watch it:` command
 (babysit-prs watch.py) in the background right away, re-arm it after each event,
 and add `--pr N` once the worker opens its PR. `herdr agent wait SLUG --until idle`
-is a wake signal only; its --timeout is in milliseconds. Once the PR is open and its CI
-is green, run the printed `review it:` command (babysit-prs spawn_reviewer.py) in the
-background, with the PR number: an independent /code-review, before the merge, because it
-refuses a merged PR. Tear the worker down with the command it prints (teardown.py:
+is a wake signal only; its --timeout is in milliseconds. Before the PR merges, run the
+printed `review it:` command (SKILL.md, "Review before the merge", says when). Tear the worker down with the command it prints (teardown.py:
 closes the workspace, runs the repo's teardown hook, removes the worktree, deletes
 the branch once its PR merged). The command carries --label only once the herdr
 workspace exists; teardown.py refuses a label no workspace has.
