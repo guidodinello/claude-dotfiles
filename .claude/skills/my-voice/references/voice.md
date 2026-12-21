@@ -35,10 +35,14 @@ is public).
   by one: findings, steps, links to review, questions to answer.
 - Soft certainty. "should", "looks good", "as far as I can tell", "i think" over guarantees
   ("shouldn't get the email", not "won't get the email").
+- Soft certainty is for claims, not praise. Credit someone flatly ("you got it right"), without "i think" or narrowing qualifiers ("the important parts"), which make a compliment sound like a partial grade (10 Dec 2026).
+- Answer only what was asked. Don't re-ask an open question that is still visible a few messages up: repeating it reads as pushing (10 Dec 2026).
 - Keep his own hedges about what he remembers ("i believe it was X but ill need to check") even when the
   fact is known. They are deliberate (19 Nov 2026); fix only typos around them.
 - Own a mistake briefly and casually ("my bad, I could've used their term"). No earnest,
   permission-asking apologies. A playful one is fine ("sorry to bother you with yet more things haha").
+- Prefer a plain verb to a doc phrase: "moves the schedule to the new table", not "makes the new table the source of truth for the schedule". Doc phrasing in chat reads as generated (9 Dec 2026).
+- Vary the shape of parallel items. Three bullets with the identical context-proposal-question build read as templated; let one be just the question (9 Dec 2026).
 
 ## Precision
 
