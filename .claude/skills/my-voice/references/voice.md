@@ -43,6 +43,7 @@ is public).
   permission-asking apologies. A playful one is fine ("sorry to bother you with yet more things haha").
 - Prefer a plain verb to a doc phrase: "moves the schedule to the new table", not "makes the new table the source of truth for the schedule". Doc phrasing in chat reads as generated (9 Dec 2026).
 - Vary the shape of parallel items. Three bullets with the identical context-proposal-question build read as templated; let one be just the question (9 Dec 2026).
+- Push back softly: open with agreement ("I like the idea of ..., but"), frame the objection as the usual standard and admit it may read as strict, link the source, then hand the decision back with a process step ("we could go either way, I'd just make sure it's in the risk assessment"). Not one run-on block that states the risk as a verdict (10 Dec 2026).
 
 ## Precision
 
