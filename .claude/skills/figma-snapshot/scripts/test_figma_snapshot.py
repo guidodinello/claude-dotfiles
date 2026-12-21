@@ -45,3 +45,48 @@ class ScaleStepTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeImagesClient:
+    def __init__(self, fail_on_call: int | None = None):
+        self.calls: list[tuple[list[str], int]] = []
+        self.fail_on_call = fail_on_call
+
+    def get(self, path: str, tier: int, timeout: int = 300) -> dict:
+        ids = path.split("ids=")[1].split("&")[0].split(",")
+        self.calls.append((ids, timeout))
+        if len(self.calls) == self.fail_on_call:
+            raise TimeoutError("The read operation timed out")
+        return {"images": {i: f"https://render/{i}" for i in ids}}
+
+
+class RenderInBatchesTest(unittest.TestCase):
+    def setUp(self):
+        self.downloaded: list[Path] = []
+        original = fs.download_all
+        fs.download_all = lambda url_to_path: self.downloaded.extend(url_to_path.values())
+        self.addCleanup(setattr, fs, "download_all", original)
+
+    def render(self, client: FakeImagesClient, count: int) -> None:
+        ids = [f"1:{n}" for n in range(count)]
+        fs.render_in_batches(client, "key", ids, {i: Path(f"{i}.png") for i in ids})
+
+    def test_171_frames_go_out_in_4_calls_of_at_most_50(self):
+        client = FakeImagesClient()
+        self.render(client, 171)
+        self.assertEqual([len(ids) for ids, _ in client.calls], [50, 50, 50, 21])
+        self.assertEqual(len(self.downloaded), 171)
+
+    def test_each_call_uses_the_long_images_timeout(self):
+        client = FakeImagesClient()
+        self.render(client, 60)
+        self.assertEqual({timeout for _, timeout in client.calls}, {fs.IMAGES_TIMEOUT_S})
+
+    def test_a_failed_batch_keeps_the_pngs_of_the_batches_before_it(self):
+        client = FakeImagesClient(fail_on_call=2)
+        with self.assertRaises(TimeoutError):
+            self.render(client, 120)
+        self.assertEqual(len(self.downloaded), 50)
+
+    def test_images_calls_rounds_up(self):
+        self.assertEqual([fs.images_calls(n) for n in (0, 1, 50, 51, 171)], [0, 1, 1, 2, 4])

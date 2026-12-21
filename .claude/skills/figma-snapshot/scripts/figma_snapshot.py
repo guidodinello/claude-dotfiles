@@ -58,6 +58,8 @@ SHORT_RETRY_AFTER_S = 60
 ICON_TYPES = {"VECTOR", "BOOLEAN_OPERATION", "STAR", "REGULAR_POLYGON"}
 TOKEN_EXPIRY_WARN_DAYS = 14
 RENDER_SCALE = 2
+IMAGES_BATCH = 50
+IMAGES_TIMEOUT_S = 600
 DOWNLOAD_WORKERS = 8
 ROW_BUCKET_PX = 400
 CAPTION_MAX_GAP_PX = 120
@@ -235,14 +237,14 @@ class Client:
                                          capture_output=True, text=True).stdout.strip()
         return self._token
 
-    def get(self, path: str, tier: int) -> dict:
+    def get(self, path: str, tier: int, timeout: int = 300) -> dict:
         endpoint = path.split("?")[0]
         if tier == 1:
             self.ledger.ensure_room(endpoint)
         req = urllib.request.Request(API + path, headers={"X-Figma-Token": self.token()})
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(req, timeout=300) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     body = json.load(r)
                 if tier == 1:
                     self.ledger.record(endpoint)
@@ -2063,8 +2065,26 @@ def cmd_comments(client: Client, root: Path, targets: list[dict]) -> int:
     return 1 if failed else 0
 
 
+def images_calls(n: int) -> int:
+    return -(-n // IMAGES_BATCH)
+
+
+def render_in_batches(client: Client, file_key: str, to_render: list[str], paths: dict[str, Path]) -> None:
+    """One /images call (one Tier 1 call) per IMAGES_BATCH frames: 171 frames in a single call outran a 300 s
+    read timeout (21 Dec 2026). Each batch is downloaded before the next call, so a failed call keeps the PNGs
+    already rendered, and the next pull renders only the ones still missing."""
+    for start in range(0, len(to_render), IMAGES_BATCH):
+        batch = to_render[start:start + IMAGES_BATCH]
+        urls = client.get(f"/images/{file_key}?ids={','.join(batch)}&scale={RENDER_SCALE}&format=png",
+                          1, IMAGES_TIMEOUT_S)["images"]
+        if missing := [i for i in batch if not urls.get(i)]:
+            print(f"WARNING: Figma returned no image for {missing}")
+        download_all({urls[i]: paths[i] for i in batch if urls.get(i)})
+        print(f"rendered {min(start + IMAGES_BATCH, len(to_render))}/{len(to_render)}")
+
+
 def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes_json: str | None,
-             render: bool, dry_run: bool = False, again: bool = False) -> int:
+             render: bool, dry_run: bool = False, again: bool = False, render_saved: bool = False) -> int:
     for t in targets:
         if is_check_only(t):
             print(f"{t['name']}: check-only target (no nodes, no watch nodes); nothing to pull")
@@ -2083,10 +2103,14 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         prev_raw = load_json(prev_path, None)
         if nodes_json:
             raw = json.loads(Path(nodes_json).read_text())
+            if render_saved and raw.get("version") != meta["version"]:
+                raise SnapshotError(f"{nodes_json} is version {raw.get('version')}, the file is now {meta['version']}: "
+                                    "rendering from it would record stale screens. Pull without --nodes-json.")
         else:
             ids = fetch_ids(t)
             plan = (f"{t['name']}: 1 Tier 1 call (/nodes, {len(ids)} ids)"
-                    + (", no /images (same version: only missing PNGs)" if same_version else ", plus 1 (/images) if a screen changed"))
+                    + (", plus /images only for missing PNGs (same version)" if same_version
+                       else f", plus 1 /images call per {IMAGES_BATCH} changed screens"))
             if dry_run:
                 print(f"{plan}. Dry run: nothing spent.")
                 continue
@@ -2110,6 +2134,14 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         added = [i for i in new if i not in old]
         removed = [i for i in old if i not in new]
         changed = [i for i in new if i in old and new[i]["hash"] != old[i]["hash"]]
+        if dry_run:
+            moved = {i for i in new if i in old and i not in changed and inside(troot, old[i]["file"]).exists()}
+            pending = [i for i in new if (i in added or i in changed) and not same_version
+                       or i not in moved and not inside(troot, new[i]["file"]).exists()]
+            calls = images_calls(len(pending)) if render_saved else 0
+            print(f"{t['name']}: {len(pending)} PNGs to render from {nodes_json}: {calls} Tier 1 call(s) "
+                  f"(/images, {IMAGES_BATCH} frames each). Dry run: nothing spent. {client.ledger.summary()}")
+            continue
 
         moves = [(inside(troot, old[i]["file"]), inside(troot, new[i]["file"])) for i in new
                  if i in old and i not in changed and old[i]["file"] != new[i]["file"]]
@@ -2124,14 +2156,13 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         unstable = (same_version_report(changed, index_nodes(prev_raw), index_nodes(raw))
                     if same_version and changed else [])
 
-        if to_render and render and nodes_json:
-            print(f"{t['name']}: {len(to_render)} PNGs to render, skipped: a --nodes-json replay makes no Tier 1 call")
+        if to_render and render and nodes_json and not render_saved:
+            print(f"{t['name']}: {len(to_render)} PNGs to render, skipped: a --nodes-json replay makes no Tier 1 call "
+                  "(add --render to render them from it)")
         elif to_render and render:
-            urls = client.get(f"/images/{t['file_key']}?ids={','.join(to_render)}&scale={RENDER_SCALE}&format=png",
-                              1)["images"]
-            if missing := [i for i in to_render if not urls.get(i)]:
-                print(f"WARNING: Figma returned no image for {missing}")
-            download_all({urls[i]: troot / new[i]["file"] for i in to_render if urls.get(i)})
+            print(f"{t['name']}: {images_calls(len(to_render))} Tier 1 call(s) (/images, {len(to_render)} PNGs). "
+                  f"{client.ledger.summary()}")
+            render_in_batches(client, t["file_key"], to_render, {i: troot / new[i]["file"] for i in to_render})
 
         write_readmes(troot, groups, readme_inputs(t, troot, raw), write_comments(troot, groups)[0])
 
@@ -2192,6 +2223,9 @@ def main() -> None:
     p.add_argument("--force", action="store_true", help="fetch even if the file version is unchanged")
     p.add_argument("--nodes-json", help="use a saved /nodes response instead of calling the API; makes no Tier 1 call")
     p.add_argument("--no-render", action="store_true", help="skip the images call (testing)")
+    p.add_argument("--render", action="store_true",
+                   help="with --nodes-json: render the PNGs from that saved response (spends only /images calls); "
+                        "refused unless it is the file's current version")
     p.add_argument("--over-budget", action="store_true", help="allow Tier 1 calls past tier1_monthly_budget")
     p.add_argument("--dry-run", action="store_true", help="print the Tier 1 calls a pull would make; spend none")
     p.add_argument("--again", action="store_true",
@@ -2225,8 +2259,10 @@ def main() -> None:
             sys.exit(cmd_check(client, root, targets))
         if args.cmd == "comments":
             sys.exit(cmd_comments(client, root, targets))
+        if args.render and not args.nodes_json:
+            raise SnapshotError("--render only applies with --nodes-json; a plain pull already renders")
         sys.exit(cmd_pull(client, root, targets, args.force, args.nodes_json, not args.no_render,
-                          args.dry_run, args.again))
+                          args.dry_run, args.again, args.render))
     except SnapshotError as e:
         sys.exit(f"figma_snapshot: {e}")
 
