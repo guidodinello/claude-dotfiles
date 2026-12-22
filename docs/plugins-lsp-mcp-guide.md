@@ -311,8 +311,8 @@ env vars, etc.). Two real options if a machine needs to diverge from the committ
 
 1. **Edit `~/.claude/settings.json` directly.** It is not a symlink: `sync.sh` generates it
    from `settings.base.json` plus what is local to the config dir. Edits to `LOCAL_KEYS`
-   (`autoMode`, `enabledPlugins`, `outputStyle`, `model`, `effortLevel`) survive a re-sync, and
-   so do entries added to `hooks` and to the `permissions` lists (both are unioned with the
+   (`autoMode`, `enabledPlugins`, `outputStyle`, `model`, `effortLevel`, `modelSettings`) survive a
+   re-sync, and so do entries added to `hooks` and to the `permissions` lists (both are unioned with the
    live file; `./sync.sh` prints how many such live-only entries there are, and lists them with
    `SYNC_LIST_LIVE_ONLY=1`). Entries that the last sync took from the base and the base no longer
    has are removed, recorded per config dir in `.sync-settings-manifest.json` (safe to delete:
