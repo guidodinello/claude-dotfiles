@@ -262,6 +262,13 @@ class LocalKeysTest(MergeCase):
         self.assertEqual(settings["model"], "sonnet")
         self.assertEqual(settings["effortLevel"], "high")
 
+    def test_per_model_settings_survive_a_sync(self):
+        per_model = {"some-model": {"effortLevel": "high"}}
+        self.write_settings({"modelSettings": per_model})
+        result = self.sync()
+        self.assertEqual(self.settings().get("modelSettings"), per_model)
+        self.assertNotIn("Dropped live key: modelSettings", result.stdout)
+
     def test_dropped_and_overridden_keys_are_named_but_never_their_values(self):
         secret = "tok-planted-secret-value"
         self.write_settings(

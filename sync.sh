@@ -27,12 +27,12 @@ OPENCODE_DST="${HOME}/.config/opencode"
 
 # Keys owned by the config dir, not the repo. Claude Code and installers write
 # these at runtime (learned auto-mode environment, plugin toggles, the output
-# style gentle-ai sets, the /model and effort choices); a sync must not clobber
-# them, and they must not leak between the personal and work dirs. The base
+# style gentle-ai sets, the /model and effort choices, global and per model); a
+# sync must not clobber them, and they must not leak between the personal and work dirs. The base
 # value of a local key is only the default for a dir that has none. Any other
 # live key is rebuilt from the base, and merge_settings names each one it
 # drops or overrides. Not local on purpose: permissions.defaultMode (policy).
-LOCAL_KEYS=("autoMode" "enabledPlugins" "outputStyle" "model" "effortLevel")
+LOCAL_KEYS=("autoMode" "enabledPlugins" "outputStyle" "model" "effortLevel" "modelSettings")
 
 # Lists that both the repo and installers write to: Orca and herdr register
 # hooks, gentle-ai adds engram permissions and secret-file deny rules. Hooks
