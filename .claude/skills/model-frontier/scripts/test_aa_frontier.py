@@ -120,6 +120,13 @@ class FrontierTest(unittest.TestCase):
         self.assertIn(">review, coder</text>", svg)
         self.assertEqual(svg.count('r="9"'), 1)
 
+    def test_svg_draws_the_frontier_band_under_the_model_lines(self):
+        svg = aa_frontier.render_svg(self.models, {}, "5.0.1", "2026-11-19")
+        lines = [line for line in svg.splitlines() if line.startswith("<polyline")]
+        self.assertGreater(len(lines), 1)
+        self.assertIn(aa_frontier.FRONTIER_BAND, lines[0])
+        self.assertFalse(any(aa_frontier.FRONTIER_BAND in line for line in lines[1:]))
+
 
 if __name__ == "__main__":
     unittest.main()

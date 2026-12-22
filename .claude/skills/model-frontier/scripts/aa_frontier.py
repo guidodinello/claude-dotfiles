@@ -275,6 +275,10 @@ def diff_rows(models: list[dict[str, Any]], previous: dict[str, Any]) -> list[st
     return lines
 
 
+FRONTIER_COLOR = "#fde68a"
+FRONTIER_BAND = f'stroke="{FRONTIER_COLOR}" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"'
+
+
 def render_svg(models: list[dict[str, Any]], roles: dict[str, Any], version: str, fetched_at: str) -> str:
     width, height, left, right, top, bottom = 960, 600, 70, 190, 50, 60
     costs = [m["cost_per_task"] for m in models]
@@ -304,7 +308,8 @@ def render_svg(models: list[dict[str, Any]], roles: dict[str, Any], version: str
     out.append(f'<text x="18" y="{(top + height - bottom) / 2}" transform="rotate(-90 18 {(top + height - bottom) / 2})" text-anchor="middle" fill="#333">Intelligence Index</text>')
 
     front = sorted((m for m in models if m["slug"] in pareto(models)), key=lambda m: m["cost_per_task"])
-    out.append('<polyline fill="none" stroke="#999" stroke-dasharray="4 4" points="' + " ".join(f"{x(m['cost_per_task']):.1f},{y(m['index']):.1f}" for m in front) + '"/>')
+    # A wide band under the model lines: a thin line is hidden wherever the frontier follows one model.
+    out.append(f'<polyline fill="none" {FRONTIER_BAND} points="' + " ".join(f"{x(m['cost_per_task']):.1f},{y(m['index']):.1f}" for m in front) + '"/>')
 
     releases = sorted({m["release"] for m in models})
     for i, release in enumerate(releases):
@@ -328,7 +333,7 @@ def render_svg(models: list[dict[str, Any]], roles: dict[str, Any], version: str
         out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="9" fill="none" stroke="#111" stroke-width="1.5"/>')
         out.append(f'<text x="{cx - 12:.1f}" y="{cy - 12:.1f}" text-anchor="end" fill="#111" font-weight="600">{html.escape(", ".join(names))}</text>')
     ly = top + 10 + len(releases) * 18 + 10
-    out.append(f'<line x1="{width - right + 20}" x2="{width - right + 32}" y1="{ly - 4}" y2="{ly - 4}" stroke="#999" stroke-dasharray="4 4"/><text x="{width - right + 36}" y="{ly}">Pareto frontier</text>')
+    out.append(f'<rect x="{width - right + 20}" y="{ly - 9}" width="10" height="10" fill="{FRONTIER_COLOR}"/><text x="{width - right + 36}" y="{ly}">Pareto frontier</text>')
     out.append(f'<circle cx="{width - right + 26}" cy="{ly + 14}" r="6" fill="none" stroke="#111"/><text x="{width - right + 36}" y="{ly + 18}">our current role</text>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
