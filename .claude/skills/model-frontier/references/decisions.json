@@ -34,7 +34,35 @@
       "findings_per_review_median": 2.0,
       "unpriced_models": []
     },
-    "checks": [],
+    "checks": [
+      {
+        "date": "2026-12-22",
+        "after": {
+          "kind": "code-review",
+          "window": [
+            "2026-11-19",
+            "2026-12-22"
+          ],
+          "sessions": 29,
+          "total_cost": 84.54,
+          "cost_per_session": {
+            "median": 2.413,
+            "p25": 1.864,
+            "p75": 3.62
+          },
+          "cost_share": {
+            "claude-sonnet-5-5@high": 0.721,
+            "claude-sonnet-5-5@medium": 0.154,
+            "claude-opus-5-5@high": 0.075,
+            "claude-haiku-5-5@xhigh": 0.049,
+            "claude-haiku-5-5@medium": 0.0
+          },
+          "findings_per_review_median": 2.0,
+          "unpriced_models": []
+        },
+        "observed_cost_ratio": 1.24
+      }
+    ],
     "verify": [
       {
         "what": "The first review after merge and sync.sh shows claude-sonnet-5-5@high and claude-haiku-5-5@xhigh in `model_retro.py measure --kind code-review --since <that day>`, so the skill frontmatter effort reaches the Sonnet agents and the Agent effort reaches the Haiku agents.",
@@ -117,5 +145,132 @@
       "opusplan uses one effort for both models: `claude -p --model opusplan --effort high` recorded (claude-opus-5-5, high) per turn in plan mode and (claude-sonnet-5-5, high) outside it (2026-11-19, two runs, transcript per-turn `effort`).",
       "Status line text: `claude --permission-mode auto` shows `⏵⏵ auto mode on (shift+tab to cycle)` and `--permission-mode plan` shows `⏸ plan mode on (shift+tab to cycle)` (live TUI captured with tmux capture-pane, 2026-11-19)."
     ]
+  },
+  {
+    "id": "2026-12-21-orchestrator-opus-5-6",
+    "date": "2026-12-21",
+    "change": "orchestrator: Opus 5.5 to 5.6 at medium; the opus and sonnet aliases moved to 5.6 on 2026-12-21; effort unchanged, no flag edited",
+    "kind": "orchestrator",
+    "from": "claude-opus-5-5@medium",
+    "to": "claude-opus-5-6@medium",
+    "expected": {
+      "index_version": "5.0.2",
+      "index_from": 44.71,
+      "index_to": 58.91,
+      "aa_cost_ratio": 0.56,
+      "input_price_ratio": 1.0,
+      "blended_cost_ratio": 0.64,
+      "note": "Weighted by baseline cost share: each 5.5 variant at its own 5.6/5.5 AA cost ratio, every other model at 1.0x. The date is the day the alias moved, one day before this was recorded."
+    },
+    "baseline": {
+      "kind": "orchestrator",
+      "window": [
+        "2026-11-22",
+        "2026-12-22"
+      ],
+      "sessions": 87,
+      "total_cost": 530.64,
+      "cost_per_session": {
+        "median": 1.371,
+        "p25": 0.73,
+        "p75": 3.635
+      },
+      "cost_share": {
+        "claude-opus-5-5@medium": 0.799,
+        "claude-fable-5-2@medium": 0.161,
+        "claude-sonnet-5-5@high": 0.036,
+        "claude-haiku-5-5@xhigh": 0.002,
+        "claude-opus-5-5@high": 0.001,
+        "claude-fable-5-2@high": 0.0,
+        "claude-haiku-5-5@medium": 0.0
+      },
+      "findings_per_review_median": null,
+      "unpriced_models": []
+    },
+    "verify": [],
+    "checks": []
+  },
+  {
+    "id": "2026-12-21-worker-5-6",
+    "date": "2026-12-21",
+    "change": "orca workers: planner Opus 5.5 to 5.6 at medium, coder Sonnet 5.5 to 5.6 at high; the opus and sonnet aliases moved to 5.6 on 2026-12-21; effort unchanged, no flag edited",
+    "kind": "worker",
+    "from": "claude-sonnet-5-5@high",
+    "to": "claude-sonnet-5-6@high",
+    "expected": {
+      "index_version": "5.0.2",
+      "index_from": 37.67,
+      "index_to": 54.25,
+      "aa_cost_ratio": 0.72,
+      "input_price_ratio": 1.0,
+      "blended_cost_ratio": 0.66,
+      "note": "Weighted by baseline cost share: each 5.5 variant at its own 5.6/5.5 AA cost ratio, every other model at 1.0x. The date is the day the alias moved, one day before this was recorded."
+    },
+    "baseline": {
+      "kind": "worker",
+      "window": [
+        "2026-11-22",
+        "2026-12-22"
+      ],
+      "sessions": 49,
+      "total_cost": 237.53,
+      "cost_per_session": {
+        "median": 3.946,
+        "p25": 2.542,
+        "p75": 5.906
+      },
+      "cost_share": {
+        "claude-sonnet-5-5@high": 0.645,
+        "claude-opus-5-5@medium": 0.354,
+        "claude-haiku-5-5@medium": 0.0,
+        "claude-haiku-5-5@xhigh": 0.0
+      },
+      "findings_per_review_median": null,
+      "unpriced_models": []
+    },
+    "verify": [],
+    "checks": []
+  },
+  {
+    "id": "2026-12-21-review-sonnet-5-6",
+    "date": "2026-12-21",
+    "change": "code-review: Sonnet session and reviewer agents 5.5 to 5.6 at high; Haiku scorer unchanged; the opus and sonnet aliases moved to 5.6 on 2026-12-21; effort unchanged, no flag edited",
+    "kind": "code-review",
+    "from": "claude-sonnet-5-5@high",
+    "to": "claude-sonnet-5-6@high",
+    "expected": {
+      "index_version": "5.0.2",
+      "index_from": 37.67,
+      "index_to": 54.25,
+      "aa_cost_ratio": 0.72,
+      "input_price_ratio": 1.0,
+      "blended_cost_ratio": 0.73,
+      "note": "Weighted by baseline cost share: each 5.5 variant at its own 5.6/5.5 AA cost ratio, every other model at 1.0x. The date is the day the alias moved, one day before this was recorded."
+    },
+    "baseline": {
+      "kind": "code-review",
+      "window": [
+        "2026-11-22",
+        "2026-12-22"
+      ],
+      "sessions": 29,
+      "total_cost": 84.54,
+      "cost_per_session": {
+        "median": 2.413,
+        "p25": 1.864,
+        "p75": 3.62
+      },
+      "cost_share": {
+        "claude-sonnet-5-5@high": 0.721,
+        "claude-sonnet-5-5@medium": 0.154,
+        "claude-opus-5-5@high": 0.075,
+        "claude-haiku-5-5@xhigh": 0.049,
+        "claude-haiku-5-5@medium": 0.0
+      },
+      "findings_per_review_median": 2.0,
+      "unpriced_models": []
+    },
+    "verify": [],
+    "checks": []
   }
 ]

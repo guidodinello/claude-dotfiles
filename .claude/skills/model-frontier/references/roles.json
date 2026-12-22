@@ -1,23 +1,23 @@
 {
-  "watch": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  "watch": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
   "roles": {
     "orchestrator": {
-      "release": "claude-opus-5-5",
+      "release": "claude-opus-5-6",
       "effort": "medium",
       "set_in": "~/.claude/settings.json model + effortLevel"
     },
     "worker-plan": {
-      "release": "claude-opus-5-5",
+      "release": "claude-opus-5-6",
       "effort": "medium",
       "set_in": "orca-orchestration/scripts/wlaunch.py DEFAULT_COMMAND (planner session)"
     },
     "worker-code": {
-      "release": "claude-sonnet-5-5",
+      "release": "claude-sonnet-5-6",
       "effort": "high",
       "set_in": "orca-orchestration/scripts/wlaunch.py CODE_COMMAND (coder session)"
     },
     "review-main": {
-      "release": "claude-sonnet-5-5",
+      "release": "claude-sonnet-5-6",
       "effort": "high",
       "set_in": "the session running /code-review; babysit-prs/scripts/spawn_reviewer.py --effort"
     },
