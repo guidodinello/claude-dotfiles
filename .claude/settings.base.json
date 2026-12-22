@@ -157,7 +157,10 @@
     "design-review": "user-invocable-only",
     "test-health": "user-invocable-only",
     "anthropic-skills:skill-creator": "off",
-    "anthropic-skills:deep-research": "off"
+    "anthropic-skills:deep-research": "off",
+    "anthropic-skills:built-in-browser": "user-invocable-only",
+    "anthropic-skills:computer-use": "user-invocable-only",
+    "anthropic-skills:docs": "user-invocable-only"
   },
   "hooks": {
     "PreToolUse": [
