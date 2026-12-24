@@ -92,6 +92,11 @@ def subsequence_removed(new: bytes, inserted: list[bytes]) -> bytes:
     return new
 
 
+def carried(out: str) -> dict:
+    """The JSON line `start` prints, ready to be given back to `add`."""
+    return json.loads(next(line for line in out.splitlines() if line.startswith("{")))
+
+
 class InsertTest(VaultCase):
     def add(self, data, **sections):
         path = self.write_note(data)
@@ -367,7 +372,24 @@ class CredentialTest(VaultCase):
             ("Slack token", "xox" + "e.xox" + "p-1-AbCdEfGh12345"),
             ("URL with user info", "https://" + "a1b2c3d4e5f6@git.example.com/acme/app.git"),
             ("authorization header", "Bearer " + "a1B2" * 6),
-            ("authorization header", "Authorization: Basic " + "dXNlcjpwYXNz"),
+            ("authorization header", "Authorization: Basic " + "dXNlcjpwYXNz" + "d29yZA=="),
+            ("authorization header", "authorization: " + "a1B2" * 5),
+            ("token assignment", "token: " + "abcdefgh" * 2),
+            ("token assignment", "access_token = " + "a1B2" * 4),
+            ("password assignment", "password" + ": correcthorsebattery"),
+            ("password assignment", "client_secret" + ": abcdefghijkl"),
+            ("password assignment", "**password:**" + " x1"),
+            ("password assignment", "`secret`" + ": abc"),
+            ("password assignment", "password" + ": ABC-123xyz"),
+            ("password assignment", "password" + " = null"),
+            ("password assignment", "DB_PASS" + "=abc"),
+            ("password assignment", "DB_PASS" + ": abc"),
+            ("password assignment", "SECRET_KEY_BASE" + "=abc"),
+            ("ClickUp token", "pk_" + "1234567_" + "A1B2C3D4" * 4),
+            ("Figma token", "figd_" + "a1B2-_c3" * 6),
+            ("1Password token", "ops_" + "eyJ" + "a1B2" * 10),
+            ("Sentry token", "sntrys_" + "eyJ" + "a1B2" * 10),
+            ("Sentry token", "sntryu_" + "0123456789abcdef" * 4),
         ]
         for rule, value in [*self.FAKES.items(), *extra]:
             for flags in ((), ("--dry-run",)):
@@ -390,6 +412,16 @@ class CredentialTest(VaultCase):
                     "ABC-12 tokens and passwords are now rotated",
                     "https://medium.com/@someone/a-post",
                     "added basic end-to-end-coverage-v2 and moved to bearer authentication",
+                    "reset password: https://github.com/acme/app/pull/12",
+                    "reset password: [the PR](https://github.com/acme/app/pull/13)",
+                    "refresh token: ABC-124 follow up",
+                    "set token = null on logout",
+                    "ABC-1 authorization: token validation added",
+                    "authorization: basic implementation done",
+                    "tests pass: 51",
+                    "renamed pk_orders_customer_id",
+                    "scheduled ops_dashboard_refresh_job",
+                    "a password is required on signup",
                 ]
             },
         )
@@ -448,6 +480,15 @@ class VaultSettingTest(VaultCase):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "", "HOME": str(self.root)}):
             self.assertEqual(dn.config_file(), self.root / ".config/daily-note/vault")
 
+    def test_unreadable_vault_setting_is_refused_without_a_traceback(self):
+        config = self.config / "daily-note/vault"
+        for content in (b"/tmp/\xff\n", b"~no-such-user-zz/vault\n"):
+            with self.subTest(content=content):
+                config.write_bytes(content)
+                self.assertIn(str(config), self.refused("clock", "in"))
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "~no-such-user-zz"}):
+            self.assertIn("XDG_CONFIG_HOME", self.refused("clock", "in"))
+
     def test_paths_outside_the_vault_are_refused(self):
         for values in ({"folder": "../away"}, {"template": "../away"}):
             with self.subTest(values=values):
@@ -466,7 +507,7 @@ class StartTest(VaultCase):
         (self.vault / "Daily/2026/2026-03 archive.md").write_bytes(b"## Doing\n- archived\n")
         out = self.ok("start")
         self.assertIn("open items from 2026-03-06", out)
-        self.assertIn("Doing:\n  - [ ] open one\nBlocked:\n  - waiting\n", out)
+        self.assertEqual(carried(out), {"Doing": ["- [ ] open one"], "Blocked": ["- waiting"]})
         for absent in ("ticked", "stale", "archived"):
             self.assertNotIn(absent, out)
 
@@ -483,6 +524,201 @@ class StartTest(VaultCase):
 
     def test_no_earlier_note(self):
         self.assertIn("no earlier note", self.ok("start"))
+
+
+class FenceTest(VaultCase):
+    def test_fences_on_list_lines_keep_each_line_in_its_own_section(self):
+        data = (
+            b"## Done\n- ```sh\n  ls\n  ```\n\n## Doing\n- ```sh\n  pwd\n  ```\n\n## Links\n"
+        )
+        path = self.write_note(data)
+        self.ok("add", stdin={"Done": ["done"], "Doing": ["doing"], "Links": ["link"]})
+        self.assertEqual(
+            path.read_bytes(),
+            b"## Done\n- ```sh\n  ls\n  ```\n- done\n\n"
+            b"## Doing\n- ```sh\n  pwd\n  ```\n- doing\n\n## Links\n- link\n",
+        )
+
+    def test_heading_inside_an_indented_fence_is_not_a_section(self):
+        for block in (b"- item\n\n  ```\n  ## Links\n  ```", b"- item\n\t```\n\t## Links\n\t```"):
+            with self.subTest(block=block):
+                path = self.write_note(b"## Done\n" + block + b"\n\n## Links\n")
+                self.ok("add", stdin={"Done": ["a"], "Links": ["b"]})
+                self.assertEqual(
+                    path.read_bytes(), b"## Done\n" + block + b"\n- a\n\n## Links\n- b\n"
+                )
+
+    def test_ambiguous_fence_is_refused(self):
+        for block in (
+            b"- ```\ncode\n```",
+            b"- ```\n  code\n```",
+            b"  ```\nleft of the fence\n  ```",
+            b"- [ ] ```sh\n  ls\n  ```",
+            b"- [ ] ```sh\n      ls\n      ```",
+        ):
+            with self.subTest(block=block):
+                self.write_note(b"## Done\n" + block + b"\n\n## Links\n")
+                self.assertIn("code block", self.refused("add", stdin={"Links": ["x"]}))
+
+    def test_note_with_an_ambiguous_fence_can_still_be_shown(self):
+        self.write_note(b"## Done\n- ```\ncode\n```\n")
+        self.assertIn("code", self.ok("show"))
+
+    def test_line_that_opens_a_fence_after_two_markers_is_refused(self):
+        self.write_note()
+        self.assertIn("code fence", self.refused("add", stdin={"Done": ["- - ```sh"]}))
+
+    def test_text_in_a_code_sample_does_not_count_as_present(self):
+        path = self.write_note(b"## In/Out\n```\n09:00 in\n```\n## Done\n```\n- x\n```\n")
+        self.ok("clock", "in", "09:00")
+        self.ok("add", stdin={"Done": ["x"]})
+        self.assertEqual(
+            path.read_bytes(),
+            b"## In/Out\n```\n09:00 in\n```\n09:00 in\n## Done\n```\n- x\n```\n- x\n",
+        )
+
+
+class SubItemTest(VaultCase):
+    def add(self, data, *entries):
+        path = self.write_note(data)
+        self.ok("add", stdin={"Doing": list(entries)})
+        return path.read_bytes()
+
+    def test_block_keeps_its_indentation(self):
+        self.assertEqual(
+            self.add(b"## Doing\n", ["- parent", "\t- child", "\t\t- grandchild"], "  - alone"),
+            b"## Doing\n- parent\n\t- child\n\t\t- grandchild\n- alone\n",
+        )
+
+    def test_equal_sub_items_under_different_parents_are_both_kept(self):
+        self.assertEqual(
+            self.add(b"## Doing\n- A\n  - tests\n", ["- B", "  - tests"], "tests"),
+            b"## Doing\n- A\n  - tests\n- B\n  - tests\n- tests\n",
+        )
+
+    def test_block_already_there_is_skipped(self):
+        data = b"## Doing\n- [ ] A\n  - one\n    - deep\n  - two\n"
+        self.assertEqual(self.add(data, ["A", "  - two"], ["A", "  - one", "    - deep"], "A"), data)
+
+    def test_block_with_a_new_sub_item_is_added_whole(self):
+        self.assertEqual(
+            self.add(b"## Doing\n- A\n  - one\n", ["A", "  - one", "  - new"]),
+            b"## Doing\n- A\n  - one\n- A\n  - one\n  - new\n",
+        )
+
+    def test_same_sub_item_one_level_deeper_is_not_the_same_entry(self):
+        data = b"## Doing\n- A\n  - x\n    - y\n"
+        self.assertEqual(self.add(data, ["A", "  - y"]), data + b"- A\n  - y\n")
+
+    def test_bad_block_is_refused_with_the_reason(self):
+        self.write_note()
+        for entry, reason in (
+            ([], "empty"),
+            (["a", "- not indented"], "indented list item"),
+            (["a", "  not a list item"], "indented list item"),
+            (["a", "  - b\nc"], "line break"),
+            (["a", "  - " + "DB_PASS" + "=abc"], "credential"),
+            (["a", ["  - b"]], "not text"),
+        ):
+            with self.subTest(entry=entry):
+                out = self.refused("add", stdin={"Doing": [entry]})
+                self.assertIn("Doing line 1", out)
+                self.assertIn(reason, out)
+
+    def test_what_start_prints_can_be_added_as_it_is(self):
+        self.write_note(
+            b"## Doing\n- [ ] parent\n\t- [x] done child\n\t\t- under done\n\t- open child\n"
+            b"- other\n## Blocked\n",
+            day="2026-03-09",
+        )
+        entries = carried(self.ok("start"))
+        self.assertEqual(entries["Doing"], [["- [ ] parent", "\t- open child"], "- other"])
+        self.ok("add", stdin=entries)
+        first = self.note().read_bytes()
+        self.assertIn(b"## Doing\n- [ ] parent\n\t- open child\n- other\n", first)
+        self.ok("add", stdin=entries)
+        self.assertEqual(self.note().read_bytes(), first)
+
+
+class TrailingRuleTest(VaultCase):
+    def test_new_line_goes_above_a_rule_that_ends_the_section(self):
+        for rule in (b"---", b"***", b"___", b"- - -"):
+            with self.subTest(rule=rule):
+                tail = rule + b"\n\n## Links\n"
+                path = self.write_note(b"## Done\n- a\n\n" + tail)
+                self.ok("add", stdin={"Done": ["b"]})
+                self.assertEqual(path.read_bytes(), b"## Done\n- a\n- b\n\n" + tail)
+
+    def test_clock_line_never_turns_into_a_heading_above_a_rule(self):
+        path = self.write_note(b"## In/Out\n---\n")
+        self.ok("clock", "in")
+        self.assertEqual(path.read_bytes(), b"## In/Out\n09:30 in\n\n---\n")
+
+    def test_underline_of_a_heading_is_not_taken_for_a_rule(self):
+        path = self.write_note(b"## Done\nA title\n---\n")
+        self.ok("add", stdin={"Done": ["x"]})
+        self.assertEqual(path.read_bytes(), b"## Done\nA title\n---\n- x\n")
+
+
+class ClockEntryTest(VaultCase):
+    def test_hyphenated_word_is_not_a_clock_entry(self):
+        path = self.write_note(b"## In/Out\n10:00 in-person interview\n")
+        self.ok("clock", "in")
+        self.assertIn(b"interview\n09:30 in\n", path.read_bytes())
+
+
+class LookbackTest(VaultCase):
+    OPEN = b"## Done\n\n## Doing\n- wanted\n\n## Blocked\n"
+
+    def test_days_without_work_entries_are_skipped(self):
+        self.write_note(self.OPEN, day="2026-03-05")
+        self.write_note(b"## In/Out\n09:00 in\n## Done\n\n## Doing\n- \n## Blocked\n", day="2026-03-06")
+        self.write_note(
+            b"## Done\n- [ ]\n---\n<!-- - hidden -->\n## Doing\n%%\n- hidden\n%%\n## Blocked\n",
+            day="2026-03-09",
+        )
+        out = self.ok("start")
+        self.assertIn("open items from 2026-03-05", out)
+        self.assertEqual(carried(out)["Doing"], ["- wanted"])
+
+    def test_day_with_only_done_items_means_nothing_is_open(self):
+        self.write_note(self.OPEN, day="2026-03-05")
+        self.write_note(b"## Done\n- shipped\n## Doing\n## Blocked\n", day="2026-03-09")
+        out = self.ok("start")
+        self.assertIn("open items from 2026-03-09", out)
+        self.assertEqual(carried(out), {"Doing": [], "Blocked": []})
+
+    def test_repeated_heading_stops_the_lookback_there(self):
+        self.write_note(self.OPEN, day="2026-03-05")
+        self.write_note(b"## Doing\n## Doing\n", day="2026-03-09")
+        out = self.ok("start")
+        self.assertIn("open items from 2026-03-09", out)
+        self.assertIn("more than one `## Doing`", out)
+        self.assertNotIn("wanted", out)
+
+    def test_earlier_note_that_cannot_be_read_stops_before_creating_today(self):
+        for content in (b"## Done\n\xff\n", b"## Done\n- ```\ncode\n```\n"):
+            with self.subTest(content=content):
+                self.write_note(content, day="2026-03-09")
+                self.refused("start")
+                self.assertFalse(self.note().exists())
+
+    def test_items_already_done_today_are_not_offered(self):
+        self.write_note(b"## Done\n- [x] shipped\n## Doing\n## Blocked\n")
+        self.write_note(b"## Doing\n- [ ] shipped\n- open\n## Blocked\n", day="2026-03-09")
+        out = self.ok("start")
+        self.assertEqual(carried(out)["Doing"], ["- open"])
+        self.assertIn("already in today's Done, not listed: 1", out)
+
+    def test_only_list_items_are_offered_and_the_rest_is_counted(self):
+        self.write_note(
+            b"## Doing\nsome prose\n<b>html</b>\n---\n%% - hidden %%\n<!--\n- hidden too\n-->\n"
+            b"- real <!-- note -->\n## Blocked\n",
+            day="2026-03-09",
+        )
+        out = self.ok("start")
+        self.assertEqual(carried(out)["Doing"], ["- real"])
+        self.assertIn("Doing: lines left out, not list items: 2", out)
 
 
 class CommandLineTest(VaultCase):

@@ -2,8 +2,9 @@
 """Add lines to the Obsidian daily note. The only thing that writes to it.
 
 Add only: existing bytes are never changed, reordered or deleted. New lines go
-after the last non-blank line of their section, and a line already there is
-skipped. Anything that cannot be decided stops the whole write.
+after the last non-blank line of their section, above a rule that closes it. An
+entry is a line, or a line with its sub-items; one already there is skipped.
+Anything that cannot be decided stops the whole write.
 
 The vault is named by one line in ${XDG_CONFIG_HOME:-~/.config}/daily-note/vault.
 The folder, file name format and template come from the vault's
@@ -15,6 +16,7 @@ window is tiny), and text still unsaved in Obsidian's editor is invisible here.
 Usage:
     daily_note.py clock in|out [HH:MM] [--date D] [--dry-run]
     daily_note.py add [--date D] [--dry-run]      # JSON on stdin
+        {"Done": ["a line"], "Doing": [["parent", "\\t- sub-item"]]}
     daily_note.py start [--dry-run]
     daily_note.py show [--date D]
 """
@@ -28,6 +30,7 @@ import shlex
 import sys
 import tempfile
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -35,26 +38,29 @@ from typing import Self
 
 CLOCK_SECTION = "In/Out"
 ADD_SECTIONS = ("Done", "Doing", "Blocked", "Links")
+WORK_SECTIONS = ("Done", "Doing", "Blocked")
 CARRY_SECTIONS = ("Doing", "Blocked")
 LOOKBACK_DAYS = 366
 
 HEADING = re.compile(r" {0,3}#{1,2}(?:\s|$)")
 ANY_HEADING = re.compile(r"\s*#{1,6}(?:\s|$)")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+# Matched after expandtabs(4). A fence may sit at any indent and after list markers.
+FENCE = re.compile(
+    r" *(?P<markers>(?:(?:[-*+]|\d{1,9}[.)]) +(?:\[.\] +)?)*)(?P<fence>`{3,}|~{3,})(?P<info>.*)"
+)
 MARKER = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s+|$)")
 CHECKBOX = re.compile(r"\[(.)\](?:\s+|$)")
+RULE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
+UNDERLINE = re.compile(r" {0,3}-+[ \t]*")
+COMMENT = re.compile(r"(?s)<!--.*?-->|%%.*?%%")
 CLOCK_ENTRY = re.compile(
-    r"\s*(?:[-*+]\s+)?(\d{1,2}):(\d{2})\s+(in|out)\b", re.IGNORECASE
+    r"\s*(?:[-*+]\s+)?(\d{1,2}):(\d{2})\s+(in|out)(?![\w-])", re.IGNORECASE
 )
 TIME = re.compile(r"(\d{1,2}):(\d{2})")
 
 # A match refuses the line. No entropy rule: it would refuse commit SHAs and
 # document links.
 _START = r"(?<![A-Za-z0-9_-])"
-_SECRET_NAME = (
-    r"(?:password|passwd|pwd|secret(?:[_-]access)?(?:[_-]key)?|token"
-    r"|api[_-]?key|access[_-]?key|private[_-]?key)"
-)
 CREDENTIALS = tuple(
     (rule, re.compile(pattern))
     for rule, pattern in (
@@ -67,16 +73,16 @@ CREDENTIALS = tuple(
         ("OpenAI or Anthropic key", _START + r"sk-[\w-]{20,}"),
         ("Google key", _START + r"(?:AIza[\w-]{35}|ya29\.[\w-]{20,}|GOCSPX-[\w-]{20,})"),
         ("npm token", _START + r"npm_[A-Za-z0-9]{36}"),
+        ("ClickUp token", _START + r"pk_\d{4,}_[A-Za-z0-9]{16,}"),
+        ("Figma token", _START + r"figd_[\w-]{20,}"),
+        ("1Password token", _START + r"ops_eyJ[\w+/=-]{20,}"),
+        ("Sentry token", _START + r"sntry[su]_(?:eyJ[\w+/=-]{10,}|[a-f0-9]{32,})"),
         ("JWT", r"eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*"),
         ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY"),
         ("URL with a password", r"(?i)[a-z][a-z0-9+.-]*://[^\s/?#@:]*:[^\s/?#@]+@"),
         # A token is often the whole user part, with no password.
         ("URL with user info", r"(?i)https?://[^\s/?#@]+@"),
-        (
-            "authorization header",
-            r"(?i)\bbearer\s+(?=[A-Za-z._~+/=-]*\d)[\w.~+/=-]{16,}"
-            r"|authorization[\"']?\s*[:=]\s*[\"']?(?:basic|bearer|token)\s+\S{8,}",
-        ),
+        ("authorization header", r"(?i)\bbearer\s+(?=[A-Za-z._~+/=-]*\d)[\w.~+/=-]{16,}"),
         (
             "signed or token URL",
             r"(?i)[?&#](?:x-amz-(?:signature|credential|security-token)"
@@ -84,11 +90,59 @@ CREDENTIALS = tuple(
             r"|refresh_token|id_token|auth_token|session_token|auth|jwt|api_?key"
             r"|client_secret|secret|password|passwd|pwd)=[^&\s]",
         ),
-        ("password assignment", rf"(?i){_SECRET_NAME}[\"']?\s*=\s*[\"']?[^\s\"'=]{{3,}}"),
-        # With a colon, ask for a digit so prose such as "token: refresh" passes.
-        ("password assignment", rf"(?i){_SECRET_NAME}[\"']?\s*:\s*[\"']?(?=\S*\d)\S{{6,}}"),
     )
 )
+
+# `name: value` and `name = value`. Quotes, backticks and * may wrap either side.
+_WRAP = r"[\"'`*]*"
+_IS = _WRAP + r"\s*[:=]" + _WRAP + r"\s*"
+# After one of these names any value is a secret.
+PASSWORD = re.compile(
+    r"(?i)(?:password|passwd|pwd|secret(?:[_-]access)?(?:[_-]key)?|api[_-]?key"
+    r"|access[_-]?key|private[_-]?key)" + _IS + r"(?=\S)"
+)
+# Environment variables only, so that "tests pass: 51" stays prose.
+ENV_SECRET = re.compile(
+    r"(?<![A-Za-z0-9_])(?=[A-Z0-9]*_)(?:[A-Z0-9]+_)*(?:PASS|SECRET)(?:_[A-Z0-9]+)*"
+    + _IS
+    + r"(?=\S)"
+)
+# After one of these, only a value that looks like a token is a secret.
+TOKEN = re.compile(
+    r"(?i)(?P<name>token|authorization)" + _IS + r"(?:(?:basic|bearer|token)\s+)?" + _WRAP
+    + r"(?=\S)"
+)
+TOKEN_LENGTH = 16
+TICKET = re.compile(r"[A-Z][A-Z0-9]*-\d+")
+LINK = re.compile(r"\[[^\]]*\]\(https?://")
+PUNCTUATION = "\"'`*<>()[].,;:!?"
+
+
+def is_reference(rest: str) -> bool:
+    """A URL or a ticket id is not a secret by itself; URLs have their own rules."""
+    value = rest.split(maxsplit=1)[0].strip(PUNCTUATION)
+    return bool(
+        LINK.match(rest) or value.startswith(("http://", "https://")) or TICKET.fullmatch(value)
+    )
+
+
+def credential_rule(text: str) -> str | None:
+    """The name of the rule the text breaks, if any."""
+    for rule, pattern in CREDENTIALS:
+        if pattern.search(text):
+            return rule
+    for pattern in (PASSWORD, ENV_SECRET):
+        for match in pattern.finditer(text):
+            if not is_reference(text[match.end() :]):
+                return "password assignment"
+    for match in TOKEN.finditer(text):
+        rest = text[match.end() :]
+        value = rest.split(maxsplit=1)[0].strip(PUNCTUATION)
+        if len(value) >= TOKEN_LENGTH and not is_reference(rest):
+            return (
+                "token assignment" if match["name"].lower() == "token" else "authorization header"
+            )
+    return None
 
 
 class Refused(Exception):
@@ -100,7 +154,10 @@ class Refused(Exception):
 
 def config_file() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return Path(base).expanduser() / "daily-note" / "vault"
+    try:
+        return Path(base).expanduser() / "daily-note" / "vault"
+    except RuntimeError:
+        raise Refused("XDG_CONFIG_HOME names a user that does not exist") from None
 
 
 def note_name(fmt: str, day: date) -> str:
@@ -149,9 +206,14 @@ class Vault:
             line = config.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             line = ""
+        except UnicodeDecodeError:
+            raise Refused(f"{config} is not UTF-8. {setup}") from None
         if not line:
             raise Refused(f"no vault configured. {setup}")
-        root = Path(line).expanduser()
+        try:
+            root = Path(line).expanduser()
+        except RuntimeError:
+            raise Refused(f"{config} names a user that does not exist. {setup}") from None
         if "\n" in line or not root.is_absolute():
             raise Refused(f"{config} must hold one absolute path. {setup}")
         settings_file = root / ".obsidian" / "daily-notes.json"
@@ -207,39 +269,68 @@ class Line:
     fenced: bool
 
 
-def parse(data: bytes, path: Path) -> tuple[list[Line], bool]:
-    """Split into lines; also say whether a code fence is left open."""
+def decode(data: bytes, path: Path) -> str:
     try:
-        data.decode("utf-8")
+        return data.decode("utf-8")
     except UnicodeDecodeError:
         raise Refused(f"{path} is not UTF-8") from None
+
+
+def width(text: str) -> int:
+    """The indent in columns."""
+    text = text.expandtabs(4)
+    return len(text) - len(text.lstrip())
+
+
+def fence_opener(text: str) -> re.Match[str] | None:
+    match = FENCE.match(text.expandtabs(4))
+    if match and not (match["fence"][0] == "`" and "`" in match["info"]):
+        return match
+    return None
+
+
+def parse(data: bytes, path: Path) -> tuple[list[Line], bool]:
+    """Split into lines; also say whether a code fence is left open."""
+    decode(data, path)
     lines = []
-    fence = ""
-    for match in re.finditer(rb"[^\n]*\n|[^\n]+\Z", data):
+    fence, column = "", 0
+    for number, match in enumerate(re.finditer(rb"[^\n]*\n|[^\n]+\Z", data), 1):
         raw = match[0]
         end = b"\r\n" if raw.endswith(b"\r\n") else b"\n" if raw.endswith(b"\n") else b""
         text = raw[: len(raw) - len(end)].decode("utf-8")
         if match.start() == 0:
             text = text.removeprefix("\ufeff")
-        opened = FENCE.match(text)
+        unclear = f"cannot tell where a code block ends at line {number} of {path}; fix it first"
         fenced = bool(fence)
         if fence:
-            if opened and opened[1].startswith(fence) and not opened[2].strip():
+            rest = text.expandtabs(4).lstrip(" ")
+            indent = width(text)
+            closes = rest.startswith(fence) and not rest.lstrip(fence[0]).strip()
+            if closes and column <= indent <= column + 3:
                 fence = ""
-        elif opened and not (opened[1][0] == "`" and "`" in opened[2]):
-            fence = opened[1]
+            elif rest and indent < column:
+                # Here a list item ends, and Markdown would end the block with it.
+                raise Refused(unclear)
+        elif opened := fence_opener(text):
+            if "[" in opened["markers"]:
+                raise Refused(unclear)
+            fence, column = opened["fence"], opened.start("fence")
             fenced = True
         lines.append(Line(text, end, match.end(), fenced))
     return lines, bool(fence)
 
 
-def section(lines: list[Line], name: str, path: Path) -> tuple[Line, list[Line]]:
-    """The `## name` heading and the lines under it."""
-    found = [
+def heading_indexes(lines: list[Line], name: str) -> list[int]:
+    return [
         index
         for index, line in enumerate(lines)
         if not line.fenced and line.text.rstrip() == f"## {name}"
     ]
+
+
+def section(lines: list[Line], name: str, path: Path) -> tuple[Line, list[Line]]:
+    """The `## name` heading and the lines under it."""
+    found = heading_indexes(lines, name)
     if not found:
         raise Refused(f"no `## {name}` heading in {path}")
     if len(found) > 1:
@@ -249,6 +340,25 @@ def section(lines: list[Line], name: str, path: Path) -> tuple[Line, list[Line]]
     while stop < len(lines) and (lines[stop].fenced or not HEADING.match(lines[stop].text)):
         stop += 1
     return lines[start], lines[start + 1 : stop]
+
+
+def is_paragraph(line: Line) -> bool:
+    text = line.text
+    return not (
+        line.fenced
+        or text[:1] in ("", " ", "\t", ">")
+        or MARKER.match(text)
+        or ANY_HEADING.match(text)
+        or RULE.fullmatch(text)
+    )
+
+
+def is_rule(lines: list[Line], index: int) -> bool:
+    line = lines[index]
+    if line.fenced or not RULE.fullmatch(line.text):
+        return False
+    # `---` right under a paragraph underlines a heading instead.
+    return not (UNDERLINE.fullmatch(line.text) and is_paragraph(lines[index - 1]))
 
 
 def item_body(text: str) -> str:
@@ -263,25 +373,41 @@ def item_body(text: str) -> str:
     return text.strip()
 
 
-def clock_entries(body: list[Line]) -> list[tuple[int, int, str]]:
-    matches = (CLOCK_ENTRY.match(line.text) for line in body if not line.fenced)
+def clock_entries(texts: list[str]) -> list[tuple[int, int, str]]:
+    matches = (CLOCK_ENTRY.match(text) for text in texts)
     return [(int(m[1]), int(m[2]), m[3].lower()) for m in matches if m]
 
 
-def entry_keys(name: str, texts: list[str]) -> list[object]:
-    if name != CLOCK_SECTION:
-        return [item_body(text) for text in texts]
-    matches = [CLOCK_ENTRY.match(text) for text in texts]
-    return [
-        (int(m[1]), int(m[2]), m[3].lower()) if m else text.strip()
-        for m, text in zip(matches, texts)
-    ]
+def entry_trees(name: str, texts: list[str]) -> list[tuple[object, set[tuple[str, ...]]]]:
+    """Each top-level entry, with the path to every sub-item under it."""
+    if name == CLOCK_SECTION:
+        return [(entry, set()) for entry in clock_entries(texts)]
+    trees = []
+    stack = []  # (indent, body) of the entry and the sub-items we are inside
+    for text in texts:
+        if not text.strip():
+            continue
+        if ANY_HEADING.match(text):
+            stack.clear()
+            continue
+        indent, body = width(text), item_body(text)
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if stack:
+            trees[-1][1].add((*(parent for _, parent in stack[1:]), body))
+        else:
+            trees.append((body, set()))
+        stack.append((indent, body))
+    return trees
 
 
 def insert(
-    data: bytes, additions: dict[str, list[str]], path: Path
-) -> tuple[bytes, list[tuple[str, str]], list[tuple[str, str]]]:
-    """Return the new bytes and the (section, line) pairs added and skipped."""
+    data: bytes, additions: dict[str, list[list[str]]], path: Path
+) -> tuple[bytes, list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+    """Return the new bytes and the (section, entry) pairs added and skipped.
+
+    An entry is a list of lines: one line, then its sub-items.
+    """
     lines, unclosed = parse(data, path)
     added, skipped, blobs = [], [], []
     for name, wanted in additions.items():
@@ -290,22 +416,30 @@ def insert(
         heading, body = section(lines, name, path)
         if unclosed and (body or [heading])[-1] is lines[-1]:
             raise Refused(f"`## {name}` ends inside an unclosed code fence in {path}")
-        seen = set(entry_keys(name, [line.text for line in body]))
+        seen = entry_trees(name, [line.text for line in body if not line.fenced])
         new = []
-        for text, key in zip(wanted, entry_keys(name, wanted)):
-            if key in seen:
-                skipped.append((name, text))
+        for entry in wanted:
+            [(key, below)] = entry_trees(name, entry)
+            if any(key == other and below <= under for other, under in seen):
+                skipped.append((name, entry))
             else:
-                seen.add(key)
-                new.append(text)
+                seen.append((key, below))
+                new.append(entry)
         if not new:
             continue
-        added += [(name, text) for text in new]
-        anchor = next((line for line in reversed(body) if line.text.strip()), heading)
+        added += [(name, entry) for entry in new]
+        block = [heading, *body]
+        at = len(block) - 1
+        while at and (not block[at].text.strip() or is_rule(block, at)):
+            at -= 1
+        anchor = block[at]
         newline = anchor.end or (b"\r\n" if b"\r\n" in data else b"\n")
-        blob = newline.join(text.encode("utf-8") for text in new)
+        blob = newline.join(text.encode("utf-8") for entry in new for text in entry)
         # Keep a missing final newline missing.
         blob = blob + newline if anchor.end else newline + blob
+        # A blank line, or a clock time right above `---` would become a heading.
+        if at + 1 < len(block) and is_rule(block, at + 1):
+            blob += newline
         blobs.append((anchor.stop, blob))
     for offset, blob in sorted(blobs, reverse=True):
         data = data[:offset] + blob + data[offset:]
@@ -316,7 +450,7 @@ def insert(
 
 
 @contextlib.contextmanager
-def staged(folder: Path, data: bytes, mode: int):
+def staged(folder: Path, data: bytes, mode: int) -> Iterator[Path]:
     """A hidden file next to the note, holding the new content."""
     handle, name = tempfile.mkstemp(dir=folder, prefix=".daily-note-", suffix=".tmp")
     temp = Path(name)
@@ -369,7 +503,7 @@ def save(
     path: Path,
     original: bytes | None,
     base: bytes,
-    additions: dict[str, list[str]],
+    additions: dict[str, list[list[str]]],
     dry_run: bool,
 ) -> None:
     data, added, skipped = insert(base, additions, path)
@@ -382,10 +516,11 @@ def save(
     print(f"note: {path}")
     if added and original is None:
         print("would create it from the template" if dry_run else "created from the template")
-    for name, text in added:
-        print(f"{would}add to {name}: {text}" if dry_run else f"added to {name}: {text}")
-    for name, text in skipped:
-        print(f"already in {name}, skipped: {text}")
+    for name, entry in added:
+        verb = f"{would}add to" if dry_run else "added to"
+        print(f"{verb} {name}: " + "\n".join(entry))
+    for name, entry in skipped:
+        print(f"already in {name}, skipped: {entry[0]}")
     if not added:
         print("nothing added")
 
@@ -416,7 +551,8 @@ def cmd_clock(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
     path, original = read_note(vault, day)
     base = vault.template() if original is None else original
     lines, _ = parse(base, path)
-    entries = clock_entries(section(lines, CLOCK_SECTION, path)[1])
+    body = section(lines, CLOCK_SECTION, path)[1]
+    entries = clock_entries([line.text for line in body if not line.fenced])
     if args.time is None and entries:
         last = sorted(entries, key=lambda entry: entry[:2])[-1]
         if last[2] == args.kind:
@@ -424,30 +560,56 @@ def cmd_clock(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
             print(f"already {args.kind} since {last[0]:02}:{last[1]:02}, nothing added")
             return
     text = f"{hour:02}:{minute:02} {args.kind}"
-    save(path, original, base, {CLOCK_SECTION: [text]}, args.dry_run)
+    save(path, original, base, {CLOCK_SECTION: [[text]]}, args.dry_run)
     if args.kind == "out" and not any(entry[2] == "in" for entry in entries):
         print(f"warning: no `in` recorded on {day}")
 
 
-def check_line(value: object, label: str) -> str:
-    """Return the line ready to insert. Errors never repeat the value."""
+def clean_line(value: object, label: str) -> tuple[str, str]:
+    """Split into indent and text, both safe to insert. Errors never repeat the value."""
     if not isinstance(value, str):
         raise Refused(f"{label}: not text")
-    for rule, pattern in CREDENTIALS:
-        if pattern.search(value):
-            raise Refused(f"{label}: looks like a credential ({rule}); nothing was written")
+    rule = credential_rule(value)
+    if rule:
+        raise Refused(f"{label}: looks like a credential ({rule}); nothing was written")
     line = value.strip(" \t")
     if any(unicodedata.category(c) in ("Cc", "Cs") or c in "\u2028\u2029" for c in line):
         raise Refused(f"{label}: has a line break or a control character")
     body = item_body(line)
     if not body:
         raise Refused(f"{label}: empty")
-    if body.startswith(("```", "~~~")):
+    if body.startswith(("```", "~~~")) or fence_opener(line):
         raise Refused(f"{label}: has a code fence")
+    return value[: len(value) - len(value.lstrip(" \t"))], line
+
+
+def check_line(value: object, label: str) -> str:
+    """A top-level line: its indent is dropped and a list marker added if needed."""
+    _, line = clean_line(value, label)
     return line if MARKER.match(line) else f"- {line}"
 
 
-def read_additions(raw: bytes) -> dict[str, list[str]]:
+def check_sub_item(value: object, label: str) -> str:
+    """A line under another one, kept as it is."""
+    indent, line = clean_line(value, label)
+    if not indent or not MARKER.match(line):
+        raise Refused(f"{label}: a sub-item must be an indented list item")
+    return indent + line
+
+
+def check_entry(value: object, label: str) -> list[str]:
+    """One line, or a list: a line and then its sub-items."""
+    if not isinstance(value, list):
+        return [check_line(value, label)]
+    if not value:
+        raise Refused(f"{label}: empty")
+    first, *rest = value
+    return [check_line(first, label)] + [
+        check_sub_item(item, f"{label} sub-item {number}") for number, item in enumerate(rest, 1)
+    ]
+
+
+def read_additions(raw: bytes) -> dict[str, list[list[str]]]:
     def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
         if len({key for key, _ in pairs}) != len(pairs):
             raise Refused("stdin repeats a key")
@@ -466,7 +628,7 @@ def read_additions(raw: bytes) -> dict[str, list[str]]:
         if not isinstance(values, list):
             raise Refused(f"{name} must be a list of lines")
         additions[name] = [
-            check_line(value, f"{name} line {number}") for number, value in enumerate(values, 1)
+            check_entry(value, f"{name} line {number}") for number, value in enumerate(values, 1)
         ]
     return additions
 
@@ -482,62 +644,120 @@ def cmd_add(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
     save(path, original, base, additions, args.dry_run)
 
 
-def open_items(body: list[Line]) -> list[str]:
-    """List items not ticked or cancelled; sub-items of a closed one go with it."""
-    items = []
-    closed_indent = None
-    for line in body:
-        text = line.text.strip()
-        if line.fenced or not text:
+def visible(body: list[Line]) -> list[str]:
+    """The lines outside code fences, with comments blanked out."""
+    text = "\n".join("" if line.fenced else line.text for line in body)
+    return COMMENT.sub(lambda match: "\n" * match[0].count("\n"), text).split("\n")
+
+
+def is_content(text: str) -> bool:
+    """Not blank, a heading, a rule or an empty bullet."""
+    return bool(
+        text.strip()
+        and not ANY_HEADING.match(text)
+        and not RULE.fullmatch(text)
+        and item_body(text)
+    )
+
+
+def has_entries(lines: list[Line], path: Path) -> bool:
+    """Whether anything was written under Done, Doing or Blocked."""
+    for name in WORK_SECTIONS:
+        count = len(heading_indexes(lines, name))
+        if count > 1:
+            return True  # cannot tell: stop at this note, and report it
+        if count:
+            body = section(lines, name, path)[1]
+            if any(line.fenced for line in body) or any(map(is_content, visible(body))):
+                return True
+    return False
+
+
+def open_items(body: list[Line]) -> tuple[list[list[str]], int]:
+    """List items not ticked or cancelled, each with its open sub-items.
+
+    Also counts the lines left out because they are not list items. Sub-items
+    of a closed item go with it.
+    """
+    entries, left_out = [], 0
+    root = closed = None  # indent of the current entry, and of a closed item
+    for text in visible(body):
+        if not text.strip():
             continue
-        indent = len(line.text) - len(line.text.lstrip())
-        if closed_indent is not None and indent > closed_indent:
+        if not is_content(text):
+            root = None
             continue
-        closed_indent = None
-        if ANY_HEADING.match(text) or not item_body(text):
+        indent = width(text)
+        if closed is not None and indent > closed:
             continue
-        marker = MARKER.match(text)
-        box = CHECKBOX.match(text, marker.end()) if marker else None
+        closed = None
+        line = text.strip()
+        marker = MARKER.match(line)
+        if not marker:
+            left_out += 1
+            continue
+        box = CHECKBOX.match(line, marker.end())
         if box and box[1] in "xX-":
-            closed_indent = indent
-            continue
-        items.append(line.text.rstrip())
-    return items
+            closed = indent
+        elif root is not None and indent > root:
+            entries[-1].append(text.rstrip())
+        else:
+            root = indent
+            entries.append([line])
+    return entries, left_out
+
+
+def carry_over(vault: Vault, today: date, done: set[str]) -> list[str]:
+    """What `start` reports: the open items of the last note with any work in it."""
+    for back in range(1, LOOKBACK_DAYS + 1):
+        day = today - timedelta(days=back)
+        path = vault.note_path(day)
+        if path.is_file():
+            lines, _ = parse(path.read_bytes(), path)
+            if has_entries(lines, path):
+                break
+    else:
+        return [
+            "no earlier note with anything under Done, Doing or Blocked"
+            f" in the last {LOOKBACK_DAYS} days"
+        ]
+    carried, notes, filtered = {}, [], 0
+    for name in CARRY_SECTIONS:
+        try:
+            body = section(lines, name, path)[1]
+        except Refused as error:
+            notes.append(f"{name}: {error}")
+            body = []
+        entries, left_out = open_items(body)
+        offered = [entry for entry in entries if item_body(entry[0]) not in done]
+        filtered += len(entries) - len(offered)
+        carried[name] = [entry[0] if len(entry) == 1 else entry for entry in offered]
+        if left_out:
+            notes.append(f"{name}: lines left out, not list items: {left_out}")
+    if filtered:
+        notes.append(f"already in today's Done, not listed: {filtered}")
+    return [f"open items from {day} ({path}):", json.dumps(carried, ensure_ascii=False), *notes]
 
 
 def cmd_start(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
     today = now.date()
     path, original = read_note(vault, today)
-    print(f"note: {path}")
-    if original is None:
-        template = vault.template()
-        parse(template, path)
-        if args.dry_run:
-            print("would create it from the template")
-        else:
-            create_note(path, template)
-            print("created from the template")
+    base = vault.template() if original is None else original
+    lines, _ = parse(base, path)
+    done = set()
+    if len(heading_indexes(lines, "Done")) == 1:
+        body = section(lines, "Done", path)[1]
+        done = {item_body(text) for text in visible(body) if is_content(text)}
+    # Read the earlier notes first, so a failure there writes nothing.
+    report = carry_over(vault, today, done)
+    if original is not None:
+        status = "already there"
+    elif args.dry_run:
+        status = "would create it from the template"
     else:
-        print("already there")
-    for back in range(1, LOOKBACK_DAYS + 1):
-        day = today - timedelta(days=back)
-        earlier = vault.note_path(day)
-        if earlier.is_file():
-            break
-    else:
-        print(f"no earlier note in the last {LOOKBACK_DAYS} days")
-        return
-    print(f"open items from {day} ({earlier}):")
-    lines, _ = parse(earlier.read_bytes(), earlier)
-    for name in CARRY_SECTIONS:
-        try:
-            items = open_items(section(lines, name, earlier)[1])
-        except Refused as error:
-            print(f"{name}: {error}")
-            continue
-        print(f"{name}:" if items else f"{name}: none")
-        for item in items:
-            print(f"  {item}")
+        create_note(path, base)
+        status = "created from the template"
+    print("\n".join([f"note: {path}", status, *report]))
 
 
 def cmd_show(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
@@ -546,8 +766,7 @@ def cmd_show(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
     if original is None:
         print("no note yet")
         return
-    parse(original, path)
-    print(original.decode("utf-8"))
+    print(decode(original, path))
 
 
 def build_parser() -> argparse.ArgumentParser:

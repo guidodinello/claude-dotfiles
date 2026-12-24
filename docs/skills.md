@@ -62,7 +62,7 @@ Cloudflare set (`cloudflare*`, `durable-objects`, `agents-sdk`, `sandbox-sdk`,
 | `/configure-dependency` | Fetches official docs and configures a new package, service, or external integration correctly from the start |
 | `/configure-repo` | Trims one repo's setup to what it uses: disables unused claude.ai connectors, hides skills that don't apply, sets the stack's LSP, deciding from the repo's session history when there is one. Runs only when typed (`disable-model-invocation`). Procedure: [Onboarding a project](plugins-lsp-mcp-guide.md#onboarding-a-project) |
 | `/conventional-commits` | Generates granular conventional commits from staged changes |
-| `/daily-note` | Writes into the Obsidian daily note: in/out times, work done from `/recap`, blockers, links and yesterday's open items. Add only: existing text is never changed, and a line that looks like a credential is refused. The vault path is one line in `~/.config/daily-note/vault` |
+| `/daily-note` | Writes into the Obsidian daily note: in/out times, work done from `/recap`, blockers, links, and the open items of the last note with any work in it. Add only: existing text is never changed, and a line that looks like a credential is refused. The vault path is one line in `${XDG_CONFIG_HOME:-~/.config}/daily-note/vault` |
 | `/db-migration-planner` | Plans a database migration between providers with schema and data steps |
 | `/db-scalability-audit` | Database scalability & architecture audit with provider-specific limits |
 | `/design-review` | High-level, ADR-shaped review of a PR: decisions and rejected alternatives, quality attributes, trade-offs, invariants and their guards, risks checked against a cited principle catalog. Read-only |
