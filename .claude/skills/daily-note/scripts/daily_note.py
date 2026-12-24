@@ -682,16 +682,21 @@ def open_items(body: list[Line]) -> tuple[list[list[str]], int]:
     entries, left_out = [], 0
     root = closed = None  # indent of the current entry, and of a closed item
     for text in visible(body):
-        if not text.strip():
+        line = text.strip()
+        if not line:
             continue
-        if not is_content(text):
-            root = None
+        if ANY_HEADING.match(text) or RULE.fullmatch(text):
+            root = closed = None
             continue
         indent = width(text)
         if closed is not None and indent > closed:
             continue
         closed = None
-        line = text.strip()
+        if not item_body(text):
+            # An empty bullet ends the entry only when it is not one of its sub-items.
+            if root is not None and indent <= root:
+                root = None
+            continue
         marker = MARKER.match(line)
         if not marker:
             left_out += 1

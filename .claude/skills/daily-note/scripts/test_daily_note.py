@@ -710,6 +710,16 @@ class LookbackTest(VaultCase):
         self.assertEqual(carried(out)["Doing"], ["- open"])
         self.assertIn("already in today's Done, not listed: 1", out)
 
+    def test_empty_sub_bullet_does_not_split_its_parent(self):
+        self.write_note(b"## Doing\n- parent\n\t- \n\t- child\n## Blocked\n", day="2026-03-09")
+        self.assertEqual(carried(self.ok("start"))["Doing"], [["- parent", "\t- child"]])
+
+    def test_heading_ends_a_ticked_item(self):
+        self.write_note(
+            b"## Doing\n- [x] a\n### Later\n  - b\n## Blocked\n", day="2026-03-09"
+        )
+        self.assertEqual(carried(self.ok("start"))["Doing"], ["- b"])
+
     def test_only_list_items_are_offered_and_the_rest_is_counted(self):
         self.write_note(
             b"## Doing\nsome prose\n<b>html</b>\n---\n%% - hidden %%\n<!--\n- hidden too\n-->\n"
