@@ -28,7 +28,7 @@ Load when the user wants something written into their Obsidian daily note, from 
 | "daily in" / "daily out" (optional time) | `clock in` or `clock out [HH:MM]` right away, report the result |
 | "fill my daily" (optional day) | Fill from recap, below |
 | "note this: <link> <why>" | Show the one line, then `add` it to `Links` |
-| "start my day" | `start`, then offer to carry over its open items that are not in today's `Done` |
+| "start my day" | `start`, then `show --date <the day it printed>`. Offer the open items not already in that note's `Done` (same ticket or same work). After the OK, `add` them as printed, keeping the checkbox |
 
 ## Execution Steps
 
