@@ -61,7 +61,7 @@ CREDENTIALS = tuple(
         ("AWS access key", _START + r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
         ("GitHub token", _START + r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{22,})"),
         ("GitLab token", _START + r"glpat-[\w-]{20,}"),
-        ("Slack token", _START + r"(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,}"),
+        ("Slack token", _START + r"(?:xox[a-z]|xapp)[-.][\w%./+=-]{10,}"),
         ("Slack webhook", r"hooks\.slack\.com/(?:services|workflows|triggers)/\S+"),
         ("Stripe key", _START + r"(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{16,}"),
         ("OpenAI or Anthropic key", _START + r"sk-[\w-]{20,}"),
@@ -70,6 +70,13 @@ CREDENTIALS = tuple(
         ("JWT", r"eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]*"),
         ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY"),
         ("URL with a password", r"(?i)[a-z][a-z0-9+.-]*://[^\s/?#@:]*:[^\s/?#@]+@"),
+        # A token is often the whole user part, with no password.
+        ("URL with user info", r"(?i)https?://[^\s/?#@]+@"),
+        (
+            "authorization header",
+            r"(?i)\bbearer\s+(?=[A-Za-z._~+/=-]*\d)[\w.~+/=-]{16,}"
+            r"|authorization[\"']?\s*[:=]\s*[\"']?(?:basic|bearer|token)\s+\S{8,}",
+        ),
         (
             "signed or token URL",
             r"(?i)[?&#](?:x-amz-(?:signature|credential|security-token)"

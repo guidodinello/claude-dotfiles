@@ -360,7 +360,15 @@ class CredentialTest(VaultCase):
 
     def test_each_rule_refuses_without_echoing_the_value(self):
         self.write_note()
-        extra = [("password assignment", "password" + ": hunter22")]
+        extra = [
+            ("password assignment", "password" + ": hunter22"),
+            ("Slack token", "xox" + "c-1234567890-abcdef"),
+            ("Slack token", "xox" + "d-AbCd%2FefGh%3D%3D1234"),
+            ("Slack token", "xox" + "e.xox" + "p-1-AbCdEfGh12345"),
+            ("URL with user info", "https://" + "a1b2c3d4e5f6@git.example.com/acme/app.git"),
+            ("authorization header", "Bearer " + "a1B2" * 6),
+            ("authorization header", "Authorization: Basic " + "dXNlcjpwYXNz"),
+        ]
         for rule, value in [*self.FAKES.items(), *extra]:
             for flags in ((), ("--dry-run",)):
                 with self.subTest(rule=rule, flags=flags):
@@ -380,6 +388,8 @@ class CredentialTest(VaultCase):
                     "https://example.com/task-rework-the-onboarding-flow-for-new-users",
                     "fix(auth): token: refresh was broken",
                     "ABC-12 tokens and passwords are now rotated",
+                    "https://medium.com/@someone/a-post",
+                    "added basic end-to-end-coverage-v2 and moved to bearer authentication",
                 ]
             },
         )
