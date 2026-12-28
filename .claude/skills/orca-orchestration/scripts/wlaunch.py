@@ -3,8 +3,8 @@
 
 usage: wlaunch.py create --repo <selector> --name <worktree-name> --base <ref> --branch <branch>
                          [--comment <text>]
-       wlaunch.py code <worktree> --title <tab-title> [--planner <handle>] [--prompt <text>] [--command <cmd>]
-       wlaunch.py start <worktree> --title <tab-title> [--prompt <text>] [--command <cmd>]
+       wlaunch.py code <worktree> --title <tab-title> [--planner <handle>] [--prompt <text>] [--deep | --command <cmd>]
+       wlaunch.py start <worktree> --title <tab-title> [--prompt <text>] [--deep | --command <cmd>]
 
 Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
 
@@ -18,6 +18,9 @@ Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
           coder session in auto mode on the plan. The planner's plan is never approved in
           its own session, because approving there starts coding on the planner's model and
           effort. Prints {"worktree": ..., "handle": ...}.
+
+`--deep` launches the stronger variant of that phase (DEEP_PLAN_COMMAND, DEEP_CODE_COMMAND), for hard
+tasks or spare quota.
 
 `start` never sends the prompt before "plan mode on" shows, or it would land in the shell.
 If the command is still typed at the shell prompt (a slow nvm hook leaves it there), it
@@ -43,9 +46,12 @@ _tspec = importlib.util.spec_from_file_location(
 _tx = importlib.util.module_from_spec(_tspec)
 _tspec.loader.exec_module(_tx)
 
-# Model and effort per phase: the model-frontier skill's roles.json (worker-plan, worker-code).
+# Model and effort per phase: the model-frontier skill's roles.json (worker-plan, worker-code,
+# and their -deep variants).
 DEFAULT_COMMAND = "claude --model opus --effort medium --permission-mode plan"
 CODE_COMMAND = "claude --model sonnet --effort high --permission-mode auto"
+DEEP_PLAN_COMMAND = "claude --model opus --effort xhigh --permission-mode plan"
+DEEP_CODE_COMMAND = "claude --model opus --effort high --permission-mode auto"
 CODE_PROMPT = (
     "Your plan is approved and saved in .task-plan.md. Read .task-brief.md for the task and its "
     "rules, but skip its plan-mode and approval steps: you are past them. Implement .task-plan.md "
@@ -160,6 +166,12 @@ def launch(worktree, title, prompt, command, marker):
     return {"worktree": worktree, "handle": handle}
 
 
+def add_command_flags(parser, default, deep):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--command", default=default)
+    group.add_argument("--deep", dest="command", action="store_const", const=deep, default=default)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -173,13 +185,13 @@ def main(argv=None):
     s.add_argument("worktree")
     s.add_argument("--title", required=True)
     s.add_argument("--prompt", default=DEFAULT_PROMPT)
-    s.add_argument("--command", default=DEFAULT_COMMAND)
+    add_command_flags(s, DEFAULT_COMMAND, DEEP_PLAN_COMMAND)
     k = sub.add_parser("code")
     k.add_argument("worktree")
     k.add_argument("--title", required=True)
     k.add_argument("--planner", help="the planner's terminal handle, closed before the coder starts")
     k.add_argument("--prompt", default=CODE_PROMPT)
-    k.add_argument("--command", default=CODE_COMMAND)
+    add_command_flags(k, CODE_COMMAND, DEEP_CODE_COMMAND)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "create":

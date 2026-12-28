@@ -166,6 +166,20 @@ class Start(unittest.TestCase):
             self.assertIn(".orchestrator-answers.md", err)
             self.assertEqual([], fake.calls())
 
+    def test_deep_launches_the_stronger_planner(self):
+        self.brief()
+        with fake_orca.FakeOrca(previews=(PLAN, PLAN)) as fake:
+            code, _, _ = run("start", self.path, "--title", "t", "--deep")
+            self.assertEqual(0, code)
+            self.assertEqual(wlaunch.DEEP_PLAN_COMMAND, fake.calls()[0][-1])
+
+    def test_deep_and_command_together_are_refused(self):
+        self.brief()
+        with fake_orca.FakeOrca() as fake:
+            with self.assertRaises(SystemExit):
+                run("start", self.path, "--title", "t", "--deep", "--command", "claude")
+            self.assertEqual([], fake.calls())
+
     def test_default_prompt_fits_the_send_limit(self):
         wlaunch._orca.refuse_unsendable(wlaunch.DEFAULT_PROMPT)
 
@@ -210,6 +224,13 @@ class Code(unittest.TestCase):
             )
             self.assertEqual(["terminal", "close", "--terminal", "term_plan"], calls[-1])
             self.assertEqual(wlaunch.CODE_PROMPT, sends(fake)[0][sends(fake)[0].index("--text") + 1])
+
+    def test_deep_launches_the_stronger_coder(self):
+        self.transcript(self.plan_row("p"))
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:
+            code, _, _ = run("code", self.path, "--title", "t", "--deep")
+            self.assertEqual(0, code)
+            self.assertEqual(wlaunch.DEEP_CODE_COMMAND, fake.calls()[0][-1])
 
     def test_refuses_when_no_plan_is_pending(self):
         self.transcript(self.plan_row("p", "t0"), {"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0"}]}})

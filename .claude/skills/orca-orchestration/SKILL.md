@@ -61,6 +61,8 @@ The orchestrator runs from the project's working directory, so call the scripts 
 |---|---|
 | Docs folder missing | Bootstrap mode |
 | Docs folder present | Run mode |
+| User says "deep", "hard task" or "more effort", for the run or for named workers | Pass `--deep` to both `wlaunch.py start` and `wlaunch.py code` for those workers, and note `deep` per worker in the run doc. Never choose it on your own: propose it |
+| User says "burn quota" or "spare quota" | As above, plus a second independent review of each PR in a fresh session, before merging. Do not add work that was not already planned |
 | A repo gets 2+ PRs for the story | The shape the profile names, stack or integration branch (see method §2) |
 | A repo gets a single PR | It targets the base branch directly, no integration branch |
 | A dependency is reviewed but not merged | Stack shape: branch the dependent from it, PR base is that branch. Integration shape: merge it in brief Step 0 (merge commit); PR base stays the integration branch |

@@ -272,5 +272,50 @@
     },
     "verify": [],
     "checks": []
+  },
+  {
+    "id": "2026-12-28-worker-deep",
+    "date": "2026-12-28",
+    "change": "orca workers: opt-in --deep variant in wlaunch.py, planner Opus 5.6 medium to xhigh and coder Sonnet 5.6 high to Opus 5.6 high; defaults unchanged",
+    "kind": "worker",
+    "from": "claude-sonnet-5-6@high",
+    "to": "claude-opus-5-6@high",
+    "expected": {
+      "index_version": "5.0.2",
+      "index_from": 54.25,
+      "index_to": 61.2,
+      "aa_cost_ratio": 1.54,
+      "input_price_ratio": 2.0,
+      "blended_cost_ratio": 1.66,
+      "note": "Weighted by baseline cost share: coder at the Opus high / Sonnet high AA cost ratio, planner at the Opus xhigh / medium ratio, the rest at 1.0x. Opt-in for harder tasks, so the observed ratio also includes the tasks being bigger: read it as the price of a deep worker, not as the effect of the effort alone."
+    },
+    "baseline": {
+      "kind": "worker",
+      "window": [
+        "2026-12-21",
+        "2026-12-28"
+      ],
+      "sessions": 51,
+      "total_cost": 426.68,
+      "cost_per_session": {
+        "median": 5.936,
+        "p25": 4.061,
+        "p75": 10.131
+      },
+      "cost_share": {
+        "claude-sonnet-5-6@high": 0.777,
+        "claude-opus-5-6@medium": 0.205,
+        "claude-haiku-5-5@xhigh": 0.018
+      },
+      "findings_per_review_median": null,
+      "unpriced_models": []
+    },
+    "verify": [
+      {
+        "what": "The first --deep worker's transcripts show claude-opus-5-6@xhigh in the planner session and claude-opus-5-6@high in the coder session.",
+        "done": null
+      }
+    ],
+    "checks": []
   }
 ]
