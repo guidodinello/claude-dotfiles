@@ -39,6 +39,18 @@ QUESTION = """\
  ❯ 1. Redis
    2. Postgres
 """
+# A live prompt. Under a quoted plan menu, a "1" sent for that menu answers this one.
+PERMISSION = """\
+ Bash command
+   rm -rf build
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+"""
+QUOTED_SCREENS = {
+    "quote with its footer": FIRST_MENU + PERMISSION,
+    "quote without its footer": FIRST_MENU.split("   ctrl+g")[0] + PERMISSION,
+}
 
 
 class ParseMenuTest(unittest.TestCase):
@@ -70,6 +82,9 @@ class ShaTest(unittest.TestCase):
         with self.assertRaises(wp.GateError) as ctx:
             wp.check_sha("plan v2", wp.plan_sha("plan v1"))
         self.assertEqual(wp.EXIT_REFUSED, ctx.exception.code)
+        # The pending sha in the message could be pasted back without reading the plan.
+        self.assertIn(wp.plan_sha("plan v1"), str(ctx.exception))
+        self.assertNotIn(wp.plan_sha("plan v2"), str(ctx.exception))
 
     def test_the_plan_that_was_read_passes(self):
         wp.check_sha("plan v1", wp.plan_sha("plan v1"))
@@ -132,6 +147,69 @@ class GateTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(0, wp.cmd_approve(args))
         self.assertEqual([["herdr", "agent", "send-keys", "w", "1"]], sent)
+
+
+class LiveMenuTest(unittest.TestCase):
+    """The whole command against a fake herdr. The sha is the right one, so only the screen
+    can get a command refused."""
+
+    PLAN = "the plan"
+
+    def command(self, screen, *argv):
+        """(exit code, stdout, stderr, the herdr calls that are not reads)."""
+        info = {"agent_status": "blocked", "cwd": "/wt", "pane_id": "p"}
+        sent = []
+
+        def herdr(cmd):
+            if cmd[:3] == ["herdr", "agent", "get"]:
+                return json.dumps({"result": {"agent": info}})
+            if cmd[:3] == ["herdr", "agent", "read"]:
+                return screen
+            sent.append(cmd[1:])
+            return ""
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(wp, "run", side_effect=herdr), \
+             mock.patch.object(wp, "current_plan", return_value=self.PLAN), \
+             mock.patch.object(wp, "wait_unblocked", return_value="working"), \
+             mock.patch.object(wp.time, "sleep"), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = wp.main(list(argv))
+        return code, out.getvalue(), err.getvalue(), sent
+
+    def test_a_quoted_menu_above_a_live_prompt_is_refused(self):
+        sha = wp.plan_sha(self.PLAN)
+        commands = (["show", "w"], ["approve", "w", "--sha", sha],
+                    ["revise", "w", "--sha", sha, "use sqlite"])
+        for name, screen in QUOTED_SCREENS.items():
+            for argv in commands:
+                with self.subTest(screen=name, command=argv[0]):
+                    code, out, err, sent = self.command(screen, *argv)
+                    self.assertEqual([], sent)
+                    self.assertEqual(wp.EXIT_REFUSED, code)
+                    self.assertEqual("", out)
+                    self.assertIn("herdr agent read w --source visible", err)
+                    self.assertIn("herdr agent attach w", err)
+
+    def test_approve_acts_on_a_real_live_menu(self):
+        for screen in (FIRST_MENU, REVISED_MENU):
+            code, _out, _err, sent = self.command(
+                screen, "approve", "w", "--sha", wp.plan_sha(self.PLAN)
+            )
+            self.assertEqual(0, code)
+            self.assertEqual([["agent", "send-keys", "w", "1"]], sent)
+
+    def test_revise_acts_on_a_real_live_menu(self):
+        for screen in (FIRST_MENU, REVISED_MENU):
+            code, _out, _err, sent = self.command(
+                screen, "revise", "w", "--sha", wp.plan_sha(self.PLAN), "use sqlite"
+            )
+            self.assertEqual(0, code)
+            self.assertEqual(
+                [["agent", "send-keys", "w", "3"], ["pane", "send-text", "p", "use sqlite"],
+                 ["agent", "send-keys", "w", "enter"]],
+                sent,
+            )
 
 
 if __name__ == "__main__":

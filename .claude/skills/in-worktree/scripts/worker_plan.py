@@ -14,8 +14,9 @@ herdr reports it as `blocked` (watch.py prints `AGENT SLUG working->blocked`). T
            re-plans and stops at the menu again (show it again: the sha changes)
 
 approve and revise take the sha that `show` printed and refuse when the latest plan
-differs, so a plan is never approved unread. Both refuse unless the plan menu is on
-screen: `blocked` also covers questions and permission prompts. They pick the option
+differs, so a plan is never approved unread. All three refuse unless the plan menu is
+the last thing on screen: `blocked` also covers questions and permission prompts, and
+a plan menu can show as quoted text above one. They pick the option
 by its text, because the numbers change between menus (after a revision the menu has
 no option 2). "Yes, manually approve edits" is never picked: it would stall the worker
 on prompts the orchestrator does not answer.
@@ -27,7 +28,7 @@ and the worker is told to read that file.
 The transcript is found from the worker's cwd (herdr agent get) under
 $CLAUDE_CONFIG_DIR (or --config-dir), the same directory spawn_worker.py gives it.
 
-Exit codes: 0 done, 2 refused (no plan menu, no plan, sha mismatch), 3 herdr missing,
+Exit codes: 0 done, 2 refused (no live plan menu, no plan, sha mismatch), 3 herdr missing,
 1 any other failure.
 """
 
@@ -71,6 +72,7 @@ def load_orca_helpers(name: str) -> Any:
 _orca = load_orca_helpers("_orca")
 _tx = load_orca_helpers("_transcript")
 parse_menu = _orca.parse_menu
+ends_with_menu = _orca.ends_with_menu
 REVISE_LABEL = _orca.REVISE_LABEL
 plan_sha = _tx.plan_sha
 
@@ -129,11 +131,23 @@ def gate(slug: str, config_dir: str | None) -> tuple[dict[str, Any], dict[str, s
             f"agent {slug} is {info.get('agent_status')}, not blocked at the plan menu",
             EXIT_REFUSED,
         )
-    menu = parse_menu(screen(slug))
+    text = screen(slug)
+    read_screen = f"herdr agent read {slug} --source visible"
+    menu = parse_menu(text)
     if menu is None:
         raise GateError(
             f"agent {slug} is blocked, but not at the plan menu (a question or a "
-            f"permission prompt?): read it with herdr agent read {slug}",
+            f"permission prompt?): read it with {read_screen}",
+            EXIT_REFUSED,
+        )
+    if not ends_with_menu(text):
+        raise GateError(
+            f"the plan menu of agent {slug} is not the last thing on screen: it may be "
+            f"quoted text above another prompt. No key was sent. Read the screen with "
+            f"{read_screen}. If the plan menu is the live prompt, widen the pane and try "
+            f"again, or answer it by hand in the worker's pane (herdr agent attach {slug}): "
+            f"read the whole plan first (in the pane, or the plan file its footer names), "
+            f'then pick "{APPROVE_LABEL}" or "{REVISE_LABEL}"',
             EXIT_REFUSED,
         )
     return info, menu, current_plan(str(info["cwd"]), config_dir)
@@ -141,8 +155,10 @@ def gate(slug: str, config_dir: str | None) -> tuple[dict[str, Any], dict[str, s
 
 def check_sha(plan: str, sha: str) -> None:
     if plan_sha(plan) != sha:
+        # Not the pending sha: it could be pasted back without reading the plan.
         raise GateError(
-            f"the latest plan is {plan_sha(plan)}, not {sha}: run show again and read it",
+            f"the latest plan is not the one you read (--sha {sha}): it changed, or the "
+            "sha is mistyped. Run show again and read it",
             EXIT_REFUSED,
         )
 
