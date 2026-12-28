@@ -46,6 +46,12 @@ NO_OPTION = (
     "   Would you like to proceed?",
     "   ❯ 1. Yes, and use auto mode",
 )
+# What the screen may hold under the options: the menu's footer, whole, cut short or wrapped.
+FOOTERS = (
+    ("   ctrl+g to edit in VS Code · ~/.claude/plans/some-plan.md",),
+    ("", "   ctrl+g to edit in Nvim · ~/.claude/plans/a-long-name.md ·", "   esc to cancel"),
+    ("   esc to cancel",),
+)
 
 
 def on_screen(lines, **kwargs):
@@ -97,6 +103,37 @@ class Feedback(unittest.TestCase):
                 self.assertEqual(2, proc.returncode)
                 self.assertIn(message, proc.stderr)
                 self.assertEqual([], sends(fake))
+
+    def test_a_quoted_plan_menu_above_the_live_prompt_is_not_the_menu(self):
+        # A session that reads a file or a log can have a whole plan menu on screen as
+        # text, and the digit would answer whatever prompt is really open under it.
+        cases = {
+            "permission prompt": FIRST_MENU + PERMISSION,
+            "permission prompt, quote without a footer": FIRST_MENU[:-1] + PERMISSION,
+            "question": FIRST_MENU + QUESTION,
+            "indented text then a prompt": FIRST_MENU[:-1] + ("        rm -r build", " ❯ 1. Yes"),
+            "quote without a cursor, then a prompt": tuple(
+                line.replace("❯", " ") for line in FIRST_MENU[:-1]
+            ) + (" ❯ 1. Yes",),
+            "input box": FIRST_MENU + ("────", "❯ ", "────"),
+            "shell prompt": FIRST_MENU + ("Continue? [y/N]",),
+            "no cursor on the options": tuple(line.replace("❯", " ") for line in FIRST_MENU),
+        }
+        for name, screen in cases.items():
+            with self.subTest(name), on_screen(screen) as fake:
+                proc = fb("term_x", "keep it small")
+                self.assertEqual(2, proc.returncode, proc.stderr)
+                self.assertIn("not the last thing on screen", proc.stderr)
+                self.assertEqual([], sends(fake))
+
+    def test_the_menu_footer_under_the_options_does_not_refuse(self):
+        header = (" Claude has written up a plan.", "", "   Would you like to proceed?", "")
+        options = FIRST_MENU[1:-1]
+        for footer in FOOTERS:
+            with self.subTest(footer=footer[-1]), on_screen(header + options + footer) as fake:
+                proc = fb("term_x", "keep it small")
+                self.assertEqual(0, proc.returncode, proc.stderr)
+                self.assertEqual(["--text", "3"], sends(fake)[0])
 
     def test_nothing_is_typed_when_the_screen_cannot_be_rendered(self):
         with on_screen(FIRST_MENU, no_screen=True, output=FIRST_MENU) as fake:

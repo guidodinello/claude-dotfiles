@@ -28,6 +28,10 @@ SPINNER = re.compile(r"^[·✢✳✶✻✽*]\s*\S+…")
 MENU_PROMPT = "Would you like to proceed?"
 REVISE_LABEL = "Tell Claude what to change"
 MENU_LINE = re.compile(r"^\s*(?:❯\s*)?(\d)\.\s+(.+?)\s*$")
+# The line Claude Code draws under the plan menu's options. It can be cut short (no "esc to
+# cancel") or, in a narrow terminal, wrapped.
+FOOTER_START = "ctrl+g to edit"
+FOOTER_END = "esc to cancel"
 
 
 class OrcaError(Exception):
@@ -113,6 +117,39 @@ def find_option(menu: dict[str, str], label: str) -> str | None:
     return next((number for text, number in menu.items() if text.startswith(label)), None)
 
 
+def ends_with_menu(screen: str) -> bool:
+    """True when the screen ends with the plan menu parse_menu read: one menu (one cursor,
+    numbers going up) with nothing but its footer under it. A menu quoted as text, with a
+    live prompt under it, fails this."""
+    lines = screen.splitlines()
+    header = max(i for i, line in enumerate(lines) if MENU_PROMPT in line)
+    options: list[str] = []
+    footer: list[str] = []
+    for line in lines[header + 1 :]:
+        if not line.strip():
+            continue
+        if not footer and (MENU_LINE.match(line) or (options and line.startswith(" " * 6))):
+            options.append(line)
+        else:
+            footer.append(line.strip())
+    numbers = [int(match[1]) for line in options if (match := MENU_LINE.match(line))]
+    cursors = sum(line.lstrip().startswith("❯") for line in options)
+    if cursors != 1 or numbers != sorted(set(numbers)):
+        return False
+    match footer:
+        case []:
+            return True
+        case [only]:
+            return only.startswith(FOOTER_START) or only.endswith(FOOTER_END)
+        case [first, wrap]:
+            return (
+                first.startswith(FOOTER_START)
+                and FOOTER_END not in first
+                and wrap.endswith(FOOTER_END)
+            )
+    return False
+
+
 def plan_menu_revise_number(handle: str) -> str:
     """The number of "Tell Claude what to change" on the plan menu that is on screen now.
 
@@ -122,9 +159,15 @@ def plan_menu_revise_number(handle: str) -> str:
     read = read_terminal(handle, "--screen")
     if read.get("source") != "screen":
         raise ValueError(f"no rendered screen for {handle}, so the plan menu cannot be checked")
-    menu = parse_menu("\n".join(read.get("tail") or []))
+    screen = "\n".join(read.get("tail") or [])
+    menu = parse_menu(screen)
     if menu is None:
         raise ValueError(f"no plan menu on {handle} (a question or a permission prompt?)")
+    if not ends_with_menu(screen):
+        raise ValueError(
+            f"the plan menu on {handle} is not the last thing on screen: it may be quoted "
+            "text above another prompt. Read the screen with tread.sh"
+        )
     number = find_option(menu, REVISE_LABEL)
     if number is None:
         raise ValueError(f"the plan menu has no option {REVISE_LABEL!r}: {list(menu)}")
