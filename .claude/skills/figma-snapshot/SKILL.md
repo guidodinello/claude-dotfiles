@@ -1,6 +1,6 @@
 ---
 name: figma-snapshot
-description: "Trigger: Figma URL, read a Figma design, Figma MCP limit, did the designs change. Snapshot Figma screens (PNG, flow, copy) via REST; re-render only changes."
+description: "Trigger: Figma URL, read a Figma design, Figma MCP limit, did the designs change, export a layer as SVG. Snapshot Figma screens (PNG, flow, copy) via REST; re-render only changes."
 license: Apache-2.0
 metadata:
   author: "guidodinello"
@@ -48,11 +48,14 @@ Load when a task needs a Figma design as input (implementing or reviewing a scre
 | Token missing | Ask the user to create a read-only personal access token and store it in 1Password; give them the `read -rs` command from the references |
 | `check` exit 0 | Use the existing snapshot. Check-only targets never exit 10; their output still lists who changed the file |
 | `check` exit 10 | `pull` when a task needs the design, then read `CHANGES.md` (watched pages name the frames that changed) |
-| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry. A Tier 1 429 is recorded in the ledger, and `pull` refuses Tier 1 calls until its `Retry-After` ends (`--over-budget` doesn't lift it) |
+| 429 | Stop. Report the `Retry-After` value and the limit type; don't retry. A Tier 1 429 is recorded in the ledger, and `pull` and `export` refuse Tier 1 calls until its `Retry-After` ends (`--over-budget` doesn't lift it) |
 | "Tier 1 budget used up" | Stop and tell the user. Use `--over-budget` only if they say so |
+| "N Tier 1 calls in the last 7 days" warning | Not a refusal, but Figma may answer the next call with a 429 that lasts days. Tell the user the count, and make the call only if the task needs it now |
 | "MCP budget used up", or an MCP limit error | Stop and tell the user. Log a refused call with `mcp ... --refused`. Use `--over-budget` only if they say so |
 | Need the designers' comments, or to know if a thread changed | `comments [target]`: one Tier 2 call per target, no Tier 1. `pull` refreshes them too, even when the version is unchanged. Open threads go in the group README of the screen they sit on; unanchored ones and ones on pages the target doesn't snapshot go in `COMMENTS.md` |
 | Need to show that a built screen matches the design | Capture it at the frame size ×2, then `compare <shot.png> <target>:<node>`. Open the diff image and list every boxed difference before claiming a match |
+| Need a layer as an SVG asset (an icon, an illustration) | `export <target> '<layer id>'...`, with every layer in one command: up to 50 ids is one Tier 1 call. Run it with `--dry-run` first. When the API refuses, the user can export it from the Figma app without spending quota (see references) |
+| `/nodes` worked but its PNGs are missing (a failed `/images` call, or `pull --no-render`) | `pull <target> --nodes-json <dir>/<target>/nodes.json --render`: only `/images` calls, no `--force` |
 | Page not covered | `add` that page, section or frame URL, then `pull` |
 | Want to know where a file changed, without snapshotting it | `add <url> --watch` on a specific page, section or frame. It rides the next pull's call. Never watch every page of a big file |
 | `pull` refuses: "pulled N min ago" | Add every node you need first, then pull once. Use `--again` only when the user agrees the extra call is worth it |

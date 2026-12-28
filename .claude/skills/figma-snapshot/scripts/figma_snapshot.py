@@ -7,6 +7,8 @@
   figma_snapshot.py check [target]                  Tier 3 only: has the file changed since the last pull?
   figma_snapshot.py pull  [target] [--force]        fetch, re-render only the screens that changed
                           [--dry-run] [--again]     print the Tier 1 calls it would make / allow a repeat pull
+  figma_snapshot.py export <target> <node-id>...    export layers as SVG files (one /images call per 50 ids)
+                          [--out DIR] [--dry-run]   default folder: <dir>/<target>/_svg
   figma_snapshot.py drift [target]                  offline: compare the snapshot's tokens with the code's CSS
   figma_snapshot.py comments [target]               Tier 2 only: fetch the file's comments into the READMEs
   figma_snapshot.py compare <shot.png> <design>     offline: diff an implementation screenshot against a snapshot PNG
@@ -14,9 +16,11 @@
   figma_snapshot.py mcp --tool T [--file K] [--node N]   log a Figma MCP call before making it; refuses at the cap
   figma_snapshot.py mcp --tool T ... --refused ERROR     record that the MCP refused that call
 
-Tier 1 calls are counted in <dir>/tier1-ledger.json per UTC month; pull refuses past tier1_monthly_budget
-(default 15) unless --over-budget, and refuses any Tier 1 call while a recorded 429's Retry-After lasts. MCP calls are counted in <dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses
-past mcp_monthly_budget (default 15) unless --over-budget.
+Tier 1 calls are counted in <dir>/tier1-ledger.json per UTC month; pull and export refuse past
+tier1_monthly_budget (default 15) unless --over-budget, refuse any Tier 1 call while a recorded 429's Retry-After
+lasts, and warn from tier1_weekly_warning calls (default 7) in the last 7 days. MCP calls are counted in
+<dir>/mcp-ledger.json over a rolling 30 days; `mcp` refuses past mcp_monthly_budget (default 15) unless
+--over-budget.
 
 Snapshot dir: --dir, else $FIGMA_SNAPSHOT_DIR, else ./my-dev-things/designs if ./my-dev-things exists,
 else ./designs. Config is <dir>/targets.json. Token: $FIGMA_TOKEN, else `op read` of the config's op_ref.
@@ -24,10 +28,13 @@ else ./designs. Config is <dir>/targets.json. Token: $FIGMA_TOKEN, else `op read
 import argparse
 import collections
 import concurrent.futures as cf
+import contextlib
 import copy
 import datetime as dt
 import difflib
 import hashlib
+import http.client
+import itertools
 import json
 import math
 import os
@@ -40,13 +47,17 @@ import typing
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 API = "https://api.figma.com/v1"
 EXIT_CHANGED = 10
 DEFAULT_TIER1_BUDGET = 15
+DEFAULT_TIER1_WEEKLY_WARNING = 7
+TIER1_WARNING_DAYS = 7
 DEFAULT_MCP_BUDGET = 15
 MCP_WINDOW_DAYS = 30
 MCP_EXEMPT_TOOLS = {"whoami"}
@@ -96,6 +107,7 @@ class Ledger:
     path: Path
     budget: int
     allow_over: bool
+    weekly_warning: int = DEFAULT_TIER1_WEEKLY_WARNING
 
     def all_entries(self) -> list[dict]:
         return [e for entries in load_json(self.path, {}).values() for e in entries]
@@ -103,6 +115,18 @@ class Ledger:
     def used(self, now: dt.datetime | None = None) -> int:
         this_month = (now or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
         return sum(1 for e in load_json(self.path, {}).get(this_month, []) if not e.get("refused"))
+
+    def recent(self, now: dt.datetime | None = None) -> int:
+        """Successful calls in the last TIER1_WARNING_DAYS days, across month boundaries."""
+        since = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(days=TIER1_WARNING_DAYS)
+        return sum(1 for e in self.all_entries() if not e.get("refused") and called_since(e, since))
+
+    def warn_recent(self) -> None:
+        """A warning, never a refusal: one observed 429 doesn't prove that Figma's window is 7 days."""
+        if (count := self.recent()) >= self.weekly_warning:
+            print(f"warning: {count} Tier 1 calls in the last {TIER1_WARNING_DAYS} days (tier1_weekly_warning is "
+                  f"{self.weekly_warning}). Figma once refused a call after 8 in 7 days, with a Retry-After of "
+                  "about 51 h.", file=sys.stderr)
 
     def blocked_until(self, now: dt.datetime | None = None) -> dt.datetime | None:
         now = now or dt.datetime.now(dt.UTC)
@@ -185,7 +209,17 @@ class McpLedger:
 
 
 def parse_stamp(stamp: str) -> dt.datetime:
-    return dt.datetime.strptime(stamp, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.UTC)
+    """Any ISO 8601 date or time, since people add ledger entries by hand. No offset means UTC."""
+    t = dt.datetime.fromisoformat(stamp)
+    return t.replace(tzinfo=dt.UTC) if t.tzinfo is None else t
+
+
+def called_since(entry: dict, since: dt.datetime) -> bool:
+    """An entry whose `at` can't be read counts as recent: a needless warning beats a missing one."""
+    try:
+        return parse_stamp(entry["at"]) >= since
+    except (KeyError, TypeError, ValueError):
+        return True
 
 
 def mcp_entry(tool: str, file_key: str | None, node: str | None) -> dict:
@@ -241,6 +275,7 @@ class Client:
         endpoint = path.split("?")[0]
         if tier == 1:
             self.ledger.ensure_room(endpoint)
+            self.ledger.warn_recent()
         req = urllib.request.Request(API + path, headers={"X-Figma-Token": self.token()})
         for attempt in range(4):
             try:
@@ -1797,7 +1832,8 @@ def select_targets(cfg: dict, name: str | None) -> list[dict]:
 
 def make_client(root: Path, cfg: dict, over_budget: bool) -> Client:
     ledger = Ledger(path=root / "tier1-ledger.json", budget=cfg.get("tier1_monthly_budget", DEFAULT_TIER1_BUDGET),
-                    allow_over=over_budget)
+                    allow_over=over_budget,
+                    weekly_warning=cfg.get("tier1_weekly_warning", DEFAULT_TIER1_WEEKLY_WARNING))
     return Client(op_ref=cfg.get("op_ref"), ledger=ledger)
 
 
@@ -2069,18 +2105,154 @@ def images_calls(n: int) -> int:
     return -(-n // IMAGES_BATCH)
 
 
-def render_in_batches(client: Client, file_key: str, to_render: list[str], paths: dict[str, Path]) -> None:
+def render_in_batches(client: Client, file_key: str, to_render: list[str], paths: dict[str, Path]
+                      ) -> Iterator[tuple[list[str], list[str]]]:
     """One /images call (one Tier 1 call) per IMAGES_BATCH frames: 171 frames in a single call outran a 300 s
-    read timeout (21 Dec 2026). Each batch is downloaded before the next call, so a failed call keeps the PNGs
-    already rendered, and the next pull renders only the ones still missing."""
+    read timeout (21 Dec 2026). Each batch is downloaded, then yielded, before the next call, so the caller can
+    record it and a failed call loses only its own batch. Yields the batch's ids and the ones whose PNG was
+    written: Figma answers null for a node it can't render."""
+    count = 0
     for start in range(0, len(to_render), IMAGES_BATCH):
         batch = to_render[start:start + IMAGES_BATCH]
         urls = client.get(f"/images/{file_key}?ids={','.join(batch)}&scale={RENDER_SCALE}&format=png",
                           1, IMAGES_TIMEOUT_S)["images"]
-        if missing := [i for i in batch if not urls.get(i)]:
+        written = [i for i in batch if urls.get(i)]
+        if missing := [i for i in batch if i not in written]:
             print(f"WARNING: Figma returned no image for {missing}")
-        download_all({urls[i]: paths[i] for i in batch if urls.get(i)})
-        print(f"rendered {min(start + IMAGES_BATCH, len(to_render))}/{len(to_render)}")
+        download_all({urls[i]: paths[i] for i in written})
+        count += len(written)
+        print(f"rendered {count}/{len(to_render)}")
+        yield batch, written
+
+
+SVG_TIMEOUT_S = 60
+SVG_NS = "{http://www.w3.org/2000/svg}"
+# Drawing elements only. <foreignObject>, <title> and <desc> are left out because an HTML parser reads their
+# content as HTML when the SVG is inlined in a page.
+SVG_ELEMENTS = frozenset("""
+    svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textPath image clipPath mask
+    pattern marker linearGradient radialGradient stop filter feBlend feColorMatrix feComponentTransfer feComposite
+    feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG
+    feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting
+    feSpotLight feTile feTurbulence
+""".split())
+# CSS that loads something: url() outside the file, the functions that take a bare URL string, and a backslash,
+# because a CSS escape can spell any of them.
+SVG_CSS_LOAD = re.compile(r"""\\|\b(?:image-set|image|src)\(|url\((?!\s*['"]?\s*#)""", re.IGNORECASE)
+
+
+class UnsafeSvg(Exception):
+    """An SVG that could run code or load something from outside the file."""
+
+
+class SvgCheck:
+    """XMLParser target that raises UnsafeSvg at the first element or attribute it refuses, and builds no tree."""
+
+    def __init__(self) -> None:
+        self.in_root = False
+
+    def pi(self, *_: object) -> None:
+        raise UnsafeSvg("it has a processing instruction")
+
+    def start(self, tag: str, attrs: dict[str, str]) -> None:
+        if not self.in_root and tag != SVG_NS + "svg":
+            raise UnsafeSvg(f"the root element is {tag!r}, not an SVG-namespace svg")
+        self.in_root = True
+        if tag.removeprefix(SVG_NS) not in SVG_ELEMENTS:
+            raise UnsafeSvg(f"it has a <{tag.removeprefix(SVG_NS)}> element, which is not a drawing element")
+        for key, value in attrs.items():
+            name = key.rsplit("}", 1)[-1].lower()
+            if name.startswith("on"):
+                raise UnsafeSvg(f"it has an event attribute {name!r}")
+            if name == "href" and not value.startswith("#"):
+                raise UnsafeSvg(f"it has an external reference {name}={value[:60]!r}")
+            if name in ("src", "base") or SVG_CSS_LOAD.search(value):
+                raise UnsafeSvg(f"it may load something from outside: {name}={value[:60]!r}")
+
+
+def svg_problem(data: bytes) -> str | None:
+    """Why a downloaded SVG must not be written, or None when it is safe to keep, as a file or inlined in HTML.
+    `<!` opens a DOCTYPE, a comment or a CDATA section, and XML allows it nowhere else. A DOCTYPE can hold an
+    entity bomb, so it is refused before the parser sees it; HTML ends the other two at a different place than
+    XML, so they can hide markup from this check. Only UTF-8 is read, so no encoding can hide a `<!`."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "it is not UTF-8"
+    if "\0" in text:
+        return "it is not UTF-8 (it has NUL bytes)"
+    if "<!" in text:
+        return "it has a DOCTYPE, a comment or a CDATA section"
+    parser = ET.XMLParser(target=SvgCheck())
+    try:
+        parser.feed(data)
+        parser.close()
+    except UnsafeSvg as e:
+        return str(e)
+    except (ET.ParseError, LookupError, ValueError) as e:
+        return f"it doesn't parse as XML ({e})"
+    return None
+
+
+def save_svg(url: str | None, dst: Path) -> str | None:
+    """Download, check, then write one SVG. Returns why nothing was written, or None. The image URL is signed,
+    so the Figma token is not sent."""
+    if not url:
+        return "Figma returned no image for it (no such layer, or nothing visible to render)"
+    try:
+        with urllib.request.urlopen(url, timeout=SVG_TIMEOUT_S) as r:
+            data = r.read()
+        if problem := svg_problem(data):
+            return f"refused, {problem}"
+        dst.write_bytes(data)
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return f"not saved: {e}"
+    return None
+
+
+def export_batches(client: Client, calls: list[tuple[tuple[str, ...], str]], folder: Path) -> int:
+    """Makes the calls and saves their SVGs, reporting each layer. Returns how many were written."""
+    written = 0
+    for batch, path in calls:
+        urls = client.get(path, 1, IMAGES_TIMEOUT_S).get("images") or {}
+        files = [folder / f"{re.sub('[:;]', '-', i)}.svg" for i in batch]
+        with cf.ThreadPoolExecutor(DOWNLOAD_WORKERS) as ex:
+            problems = list(ex.map(save_svg, [urls.get(i) for i in batch], files))
+        for i, file, problem in zip(batch, files, problems):
+            print(f"  {i}: {problem or file}", file=sys.stderr if problem else sys.stdout)
+        written += problems.count(None)
+    return written
+
+
+def cmd_export(client: Client, root: Path, t: dict, node_ids: list[str], out: str | None, dry_run: bool) -> int:
+    """Exit 1 when any layer was not written; the others are still written, since their call is already spent."""
+    if bad := [i for i in node_ids if not LAYER_ID.fullmatch(i)]:
+        raise SnapshotError(f"invalid node id {', '.join(map(repr, bad))}; expected 12:34 or 'I12:34;56:78'")
+    ids = list(dict.fromkeys(i.replace("-", ":") for i in node_ids))
+    folder = Path(out).resolve() if out else root / t["name"] / "_svg"
+    calls = [(batch, f"/images/{t['file_key']}?ids={','.join(urllib.parse.quote(i, safe='') for i in batch)}"
+                     "&format=svg&svg_outline_text=true") for batch in itertools.batched(ids, IMAGES_BATCH)]
+    plan = f"{t['name']}: {len(calls)} Tier 1 call(s) (/images, {len(ids)} SVGs) into {folder}"
+    if dry_run:
+        print(f"{plan}. Dry run: nothing spent. {client.ledger.summary()}")
+        for _, path in calls:
+            print(f"  GET {path}")
+        client.ledger.warn_recent()
+        return 0
+    created = [d for d in (folder, *folder.parents) if not d.exists()]
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SnapshotError(f"can't create the output folder, no call made: {e}") from e
+    print(f"{plan}. {client.ledger.summary()}")
+    try:
+        written = export_batches(client, calls, folder)
+    finally:
+        with contextlib.suppress(OSError):  # rmdir refuses a folder with files in it: keep that one and its parents
+            for d in created:
+                d.rmdir()
+    print(f"{t['name']}: {written}/{len(ids)} SVGs written to {folder}. {client.ledger.summary()}")
+    return 0 if written == len(ids) else 1
 
 
 def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes_json: str | None,
@@ -2093,7 +2265,7 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         troot.mkdir(parents=True, exist_ok=True)
         state = load_json(troot / "state.json", {"screens": {}})
         meta = client.get(f"/files/{t['file_key']}/meta", 3)["file"]
-        if meta["version"] == state.get("version") and not force:
+        if meta["version"] == state.get("version") and not force and not render_saved:
             print(f"{t['name']}: up to date (version {meta['version']}), no Tier 1 call made")
             if not dry_run:
                 refresh_comments(client, t, troot)
@@ -2106,13 +2278,17 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
             if render_saved and raw.get("version") != meta["version"]:
                 raise SnapshotError(f"{nodes_json} is version {raw.get('version')}, the file is now {meta['version']}: "
                                     "rendering from it would record stale screens. Pull without --nodes-json.")
+            if absent := [n for n in t["nodes"] if n not in raw["nodes"]]:
+                raise SnapshotError(f"{nodes_json} has no entry for {', '.join(absent)}, tracked by {t['name']}: "
+                                    "replaying it would delete their PNGs. Is it another target's response?")
         else:
             ids = fetch_ids(t)
             plan = (f"{t['name']}: 1 Tier 1 call (/nodes, {len(ids)} ids)"
-                    + (", plus /images only for missing PNGs (same version)" if same_version
+                    + (", plus /images only for missing or out-of-date PNGs (same version)" if same_version
                        else f", plus 1 /images call per {IMAGES_BATCH} changed screens"))
             if dry_run:
                 print(f"{plan}. Dry run: nothing spent.")
+                client.ledger.warn_recent()
                 continue
             since = minutes_since(state.get("pulled_at"))
             if since is not None and since < REPEAT_PULL_MINUTES and not again:
@@ -2134,38 +2310,27 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
         added = [i for i in new if i not in old]
         removed = [i for i in old if i not in new]
         changed = [i for i in new if i in old and new[i]["hash"] != old[i]["hash"]]
+        paths = {i: inside(troot, new[i]["file"]) for i in new}
+        # Where each kept screen's PNG is now. state.json is the only proof of which screen a PNG shows, so a file
+        # that merely sits at a screen's path doesn't count.
+        pngs = {i: src for i in new if i in old and (src := inside(troot, old[i]["file"])).exists()}
+        for i in new:
+            if i in old and i not in changed:
+                new[i] |= {flag: True for flag in ("stale_png", "no_image") if old[i].get(flag)}
+        # A design Figma returned no image for is asked for again only by --render: each try costs a Tier 1 call.
+        to_render = [i for i in new if i in added or i in changed and not same_version
+                     or (new[i].get("stale_png") or i not in pngs) and (render_saved or not new[i].get("no_image"))]
         if dry_run:
-            moved = {i for i in new if i in old and i not in changed and inside(troot, old[i]["file"]).exists()}
-            pending = [i for i in new if (i in added or i in changed) and not same_version
-                       or i not in moved and not inside(troot, new[i]["file"]).exists()]
-            calls = images_calls(len(pending)) if render_saved else 0
-            print(f"{t['name']}: {len(pending)} PNGs to render from {nodes_json}: {calls} Tier 1 call(s) "
+            calls = images_calls(len(to_render)) if render_saved else 0
+            print(f"{t['name']}: {len(to_render)} PNGs to render from {nodes_json}: {calls} Tier 1 call(s) "
                   f"(/images, {IMAGES_BATCH} frames each). Dry run: nothing spent. {client.ledger.summary()}")
+            if calls:
+                client.ledger.warn_recent()
             continue
 
-        moves = [(inside(troot, old[i]["file"]), inside(troot, new[i]["file"])) for i in new
-                 if i in old and i not in changed and old[i]["file"] != new[i]["file"]]
-        staged = [(src.replace(src.with_name(src.name + ".moving")), dst) for src, dst in moves if src.exists()]
-        for tmp, dst in staged:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp.replace(dst)
-        for i in removed:
-            inside(troot, old[i]["file"]).unlink(missing_ok=True)
-        to_render = [i for i in new if (i in added or i in changed) and not same_version
-                     or not inside(troot, new[i]["file"]).exists()]
+        write_readmes(troot, groups, readme_inputs(t, troot, raw), write_comments(troot, groups)[0])
         unstable = (same_version_report(changed, index_nodes(prev_raw), index_nodes(raw))
                     if same_version and changed else [])
-
-        if to_render and render and nodes_json and not render_saved:
-            print(f"{t['name']}: {len(to_render)} PNGs to render, skipped: a --nodes-json replay makes no Tier 1 call "
-                  "(add --render to render them from it)")
-        elif to_render and render:
-            print(f"{t['name']}: {images_calls(len(to_render))} Tier 1 call(s) (/images, {len(to_render)} PNGs). "
-                  f"{client.ledger.summary()}")
-            render_in_batches(client, t["file_key"], to_render, {i: troot / new[i]["file"] for i in to_render})
-
-        write_readmes(troot, groups, readme_inputs(t, troot, raw), write_comments(troot, groups)[0])
-
         watch, watched = watch_changes(t, raw["nodes"], state.get("watch", {}))
         if added or removed or changed or watched or (not old and new):
             changes = troot / "CHANGES.md"
@@ -2173,11 +2338,45 @@ def cmd_pull(client: Client, root: Path, targets: list[dict], force: bool, nodes
             changes.write_text(CHANGES_HEADER + "\n".join(change_log(meta, old, new, added, removed, changed,
                                                                      watched, unstable)) + "\n" + older)
 
-        (troot / "state.json").write_text(json.dumps(
+        for i in removed:  # before the moves: a kept screen may take over a removed screen's file name
+            inside(troot, old[i]["file"]).unlink(missing_ok=True)
+        staged = [(src.replace(src.with_name(src.name + ".moving")), paths[i]) for i, src in pngs.items()
+                  if src != paths[i]]
+        for tmp, dst in staged:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp.replace(dst)
+
+        # Record the moved files before /images can fail, and each batch after it. Until every batch is done the
+        # old version stays, so `check` still says CHANGED and the next pull renders only what is missing.
+        for i in to_render:
+            new[i]["stale_png"] = True
+            new[i].pop("no_image", None)
+        state_path = troot / "state.json"
+        progress = {**state, "screens": new, "watch": watch}
+        state_path.write_text(json.dumps(progress, indent=1))
+        rendered = 0
+        if to_render and render and nodes_json and not render_saved:
+            print(f"{t['name']}: {len(to_render)} PNGs to render, skipped: a --nodes-json replay makes no Tier 1 call "
+                  "(add --render to render them from it)")
+        elif to_render and render:
+            print(f"{t['name']}: {images_calls(len(to_render))} Tier 1 call(s) (/images, {len(to_render)} PNGs). "
+                  f"{client.ledger.summary()}")
+            for batch, written in render_in_batches(client, t["file_key"], to_render, paths):
+                for i in batch:
+                    if i in written:
+                        del new[i]["stale_png"]
+                    else:
+                        new[i]["no_image"] = True
+                rendered += len(written)
+                state_path.write_text(json.dumps(progress, indent=1))
+
+        # A replay of the same version fetched nothing, so it must not restart the repeat-pull guard.
+        pulled_at = nodes_json and same_version and state.get("pulled_at") or utc_stamp()
+        state_path.write_text(json.dumps(
             {"version": meta["version"], "last_touched_at": meta["last_touched_at"],
-             "pulled_at": utc_stamp(), "screens": new, "watch": watch}, indent=1))
+             "pulled_at": pulled_at, "screens": new, "watch": watch}, indent=1))
         print(f"{t['name']}: {len(new)} screens. added {len(added)}, changed {len(changed)}, "
-              f"removed {len(removed)}, rendered {len(to_render) if render and not nodes_json else 0}"
+              f"removed {len(removed)}, rendered {rendered}"
               + (f"; watched nodes: {len(watched)} report lines in CHANGES.md" if watched else ""))
         for line in unstable:
             print(f"  {line}")
@@ -2222,14 +2421,22 @@ def main() -> None:
     p.add_argument("target", nargs="?")
     p.add_argument("--force", action="store_true", help="fetch even if the file version is unchanged")
     p.add_argument("--nodes-json", help="use a saved /nodes response instead of calling the API; makes no Tier 1 call")
-    p.add_argument("--no-render", action="store_true", help="skip the images call (testing)")
-    p.add_argument("--render", action="store_true",
-                   help="with --nodes-json: render the PNGs from that saved response (spends only /images calls); "
-                        "refused unless it is the file's current version")
+    rendering = p.add_mutually_exclusive_group()
+    rendering.add_argument("--no-render", action="store_true", help="skip the images call (testing)")
+    rendering.add_argument("--render", action="store_true",
+                           help="with --nodes-json: render the PNGs from that saved response (spends only /images "
+                                "calls); refused unless it is the file's current version")
     p.add_argument("--over-budget", action="store_true", help="allow Tier 1 calls past tier1_monthly_budget")
     p.add_argument("--dry-run", action="store_true", help="print the Tier 1 calls a pull would make; spend none")
     p.add_argument("--again", action="store_true",
                    help=f"allow a pull within {REPEAT_PULL_MINUTES} min of the last one on the same target")
+    ex = sub.add_parser("export", help="export layers as SVG files (Tier 1: one /images call per "
+                                       f"{IMAGES_BATCH} ids)")
+    ex.add_argument("target", help="a target name from targets.json; it doesn't need to track the layers")
+    ex.add_argument("node_ids", nargs="+", metavar="node-id", help="layer id; quote ids with ';': 'I12:34;56:78'")
+    ex.add_argument("--out", help="output folder (default: <dir>/<target>/_svg)")
+    ex.add_argument("--over-budget", action="store_true", help="allow Tier 1 calls past tier1_monthly_budget")
+    ex.add_argument("--dry-run", action="store_true", help="print the call it would make; spend nothing")
     m = sub.add_parser("mcp", help="log a Figma MCP tool call before making it; with no --tool, print the count")
     m.add_argument("--tool", help="MCP tool name, e.g. get_variable_defs")
     m.add_argument("--file", dest="file_key", help="Figma file key")
@@ -2259,6 +2466,8 @@ def main() -> None:
             sys.exit(cmd_check(client, root, targets))
         if args.cmd == "comments":
             sys.exit(cmd_comments(client, root, targets))
+        if args.cmd == "export":
+            sys.exit(cmd_export(client, root, targets[0], args.node_ids, args.out, args.dry_run))
         if args.render and not args.nodes_json:
             raise SnapshotError("--render only applies with --nodes-json; a plain pull already renders")
         sys.exit(cmd_pull(client, root, targets, args.force, args.nodes_json, not args.no_render,
