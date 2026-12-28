@@ -2,8 +2,10 @@
 
 import contextlib
 import io
+import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -71,6 +73,21 @@ class ShaTest(unittest.TestCase):
 
     def test_the_plan_that_was_read_passes(self):
         wp.check_sha("plan v1", wp.plan_sha("plan v1"))
+
+
+class CurrentPlanTest(unittest.TestCase):
+    def test_a_plan_file_outside_the_plans_folder_is_a_refusal(self):
+        block = {"type": "tool_use", "id": "p", "name": "ExitPlanMode",
+                 "input": {"plan": "old plan", "planFilePath": "/project/plans/p.md"}}
+        with tempfile.TemporaryDirectory() as config, mock.patch.dict(os.environ):
+            os.environ["CLAUDE_CONFIG_DIR"] = config
+            project = wp.load_orca_helpers("_transcript").resolve("/wt/x")
+            os.makedirs(project)
+            with open(os.path.join(project, "s.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"message": {"role": "assistant", "content": [block]}}))
+            with self.assertRaisesRegex(wp.GateError, "plansDirectory") as ctx:
+                wp.current_plan("/wt/x", config)
+        self.assertEqual(wp.EXIT_REFUSED, ctx.exception.code)
 
 
 class FeedbackRouteTest(unittest.TestCase):

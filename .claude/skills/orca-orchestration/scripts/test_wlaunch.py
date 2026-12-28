@@ -202,14 +202,26 @@ class Code(unittest.TestCase):
             for row in rows:
                 fh.write(json.dumps(row) + "\n")
 
-    def plan_row(self, plan, tool_id="t1"):
-        block = {"type": "tool_use", "id": tool_id, "name": "ExitPlanMode", "input": {"plan": plan}}
+    def plan_row(self, plan, tool_id="t1", **extra):
+        given = {**({"plan": plan} if plan is not None else {}), **extra}
+        block = {"type": "tool_use", "id": tool_id, "name": "ExitPlanMode", "input": given}
         return {"message": {"role": "assistant", "content": [block]}}
+
+    def plan_file(self, text):
+        path = os.path.join(self.cfg.name, "plans", "p.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def saved_plan(self):
+        with open(os.path.join(self.path, ".task-plan.md"), encoding="utf-8") as fh:
+            return fh.read()
 
     def code(self):
         return run("code", self.path, "--title", "t1-code", "--planner", "term_plan")
 
-    def test_saves_the_pending_plan_closes_the_planner_then_starts_the_coder_in_auto_mode(self):
+    def test_saves_the_pending_plan_starts_the_coder_in_auto_mode_then_closes_the_planner(self):
         self.transcript(self.plan_row("old plan", "t0"), {"message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t0"}]}}, self.plan_row("final plan"))
         with fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:
             code, out, _ = self.code()
@@ -224,6 +236,66 @@ class Code(unittest.TestCase):
             )
             self.assertEqual(["terminal", "close", "--terminal", "term_plan"], calls[-1])
             self.assertEqual(wlaunch.CODE_PROMPT, sends(fake)[0][sends(fake)[0].index("--text") + 1])
+
+    def test_the_plan_file_is_saved_when_the_plan_field_is_older(self):
+        path = self.plan_file("revised plan")
+        self.transcript(self.plan_row("first plan", planFilePath=path))
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)):
+            self.assertEqual(0, self.code()[0])
+        self.assertEqual("revised plan", self.saved_plan())
+
+    def test_the_plan_file_is_saved_when_the_pending_call_has_an_empty_input(self):
+        path = self.plan_file("the plan")
+        write = {"message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "w", "name": "Write", "input": {"file_path": path}}]}}
+        self.transcript(write, self.plan_row(None))
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)):
+            self.assertEqual(0, self.code()[0])
+        self.assertEqual("the plan", self.saved_plan())
+
+    def test_the_coder_gets_exactly_what_wplan_prints(self):
+        path = self.plan_file("# Plan\n\n1. step — ñ\n")
+        self.transcript(self.plan_row("stale", planFilePath=path))
+        wplan = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wplan.py")
+        printed = subprocess.run(
+            [sys.executable, "-I", wplan, self.path], capture_output=True, text=True, check=True
+        ).stdout
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)):
+            self.assertEqual(0, self.code()[0])
+        self.assertEqual(printed, self.saved_plan() + "\n")
+
+    def test_refuses_without_plan_text_before_starting_anything(self):
+        earlier = os.path.join(self.path, ".task-plan.md")
+        for name, plan in (("empty input", None), ("blank plan", "  \n")):
+            with open(earlier, "w", encoding="utf-8") as fh:
+                fh.write("earlier plan")
+            self.transcript(self.plan_row(plan))
+            with self.subTest(name), fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:
+                code, _, err = self.code()
+                self.assertEqual(1, code)
+                self.assertIn("no plan text", err)
+                self.assertEqual([], fake.calls())
+                self.assertEqual("earlier plan", self.saved_plan())
+
+    def test_a_plan_file_outside_the_plans_folder_is_refused_and_not_replaced(self):
+        earlier = os.path.join(self.path, ".task-plan.md")
+        with open(earlier, "w", encoding="utf-8") as fh:
+            fh.write("earlier plan")
+        self.transcript(self.plan_row("old plan", planFilePath="/project/plans/p.md"))
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:
+            code, _, err = self.code()
+            self.assertEqual(1, code)
+            self.assertIn("plansDirectory", err)
+            self.assertEqual([], fake.calls())
+        self.assertEqual("earlier plan", self.saved_plan())
+        wplan = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wplan.py")
+        proc = subprocess.run(
+            [sys.executable, "-I", wplan, self.path], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(2, proc.returncode)
+        self.assertEqual("", proc.stdout)
+        self.assertIn("plansDirectory", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_deep_launches_the_stronger_coder(self):
         self.transcript(self.plan_row("p"))

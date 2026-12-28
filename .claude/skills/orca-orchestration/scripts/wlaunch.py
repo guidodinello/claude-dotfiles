@@ -13,11 +13,14 @@ Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
   start   needs <worktree>/.task-brief.md. Opens a terminal running Claude Code in plan
           mode, waits until the TUI shows "plan mode on", then sends the one-line prompt.
           Prints {"worktree": ..., "handle": ...} for ids.json.
-  code    After the orchestrator read and accepted the plan: saves the pending ExitPlanMode
-          plan to <worktree>/.task-plan.md, closes the planner terminal, and starts a fresh
-          coder session in auto mode on the plan. The planner's plan is never approved in
-          its own session, because approving there starts coding on the planner's model and
-          effort. Prints {"worktree": ..., "handle": ...}.
+  code    After the orchestrator read and accepted the plan: saves the pending plan, the
+          same text wplan.py prints, to <worktree>/.task-plan.md, starts a fresh coder
+          session in auto mode on it, and closes the planner terminal once the coder is
+          up. Refuses, starting nothing, when no plan is pending, there is no plan text, or
+          the plan file is outside <config>/plans/.
+          The planner's plan is never approved in its own session, because approving there
+          starts coding on the planner's model and effort.
+          Prints {"worktree": ..., "handle": ...}.
 
 `--deep` launches the stronger variant of that phase (DEEP_PLAN_COMMAND, DEEP_CODE_COMMAND), for hard
 tasks or spare quota.
@@ -113,12 +116,17 @@ def save_pending_plan(worktree):
     pending, _, _ = _tx.state(transcript)
     if not pending or pending.get("name") != "ExitPlanMode":
         raise RuntimeError("no plan is pending approval: read it with wplan.py once the planner presents it")
+    # What wplan.py prints, not the pending call's `plan` field, which can be empty or old.
+    # Checked before the file is opened: O_TRUNC would wipe an earlier plan.
+    plan = _tx.latest_plan(transcript)
+    if not plan or not plan.strip():
+        raise RuntimeError(f"no plan text for {worktree}: nothing was started and the planner is still open")
     path = os.path.join(worktree, ".task-plan.md")
     # The worktree is a checkout of someone's repo: a committed .task-plan.md symlink must not
     # redirect this write outside it.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write((pending.get("input") or {}).get("plan") or "")
+        fh.write(plan)
     return path
 
 
@@ -159,7 +167,7 @@ def launch(worktree, title, prompt, command, marker):
     if not wait_for_mode(handle, marker):
         if not command_at_prompt(preview(handle), command):
             raise RuntimeError(f"no '{marker}' on {handle} and the command is not at the prompt")
-        _orca.orca("terminal", "send", "--terminal", handle, "--enter")
+        _orca.press_enter(handle)
         if not wait_for_mode(handle, marker):
             raise RuntimeError(f"no '{marker}' on {handle} after pressing Enter")
     _orca.send_line(handle, prompt)
@@ -189,7 +197,7 @@ def main(argv=None):
     k = sub.add_parser("code")
     k.add_argument("worktree")
     k.add_argument("--title", required=True)
-    k.add_argument("--planner", help="the planner's terminal handle, closed before the coder starts")
+    k.add_argument("--planner", help="the planner's terminal handle, closed once the coder is up")
     k.add_argument("--prompt", default=CODE_PROMPT)
     add_command_flags(k, CODE_COMMAND, DEEP_CODE_COMMAND)
     args = ap.parse_args(argv)

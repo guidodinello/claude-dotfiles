@@ -53,6 +53,14 @@ class WSend(unittest.TestCase):
                 self.assertIn(".orchestrator-answers.md", err)
             self.assertEqual([], fake.calls())
 
+    def test_blank_text_and_text_orca_would_read_as_a_flag_are_refused_without_calling_it(self):
+        with fake_orca.FakeOrca() as fake:
+            for argv, message in (((" ",), "empty text"), (("--", "--x"), "starting with --")):
+                code, err = send("term_x", *argv)
+                self.assertEqual(2, code)
+                self.assertIn(message, err)
+            self.assertEqual([], fake.calls())
+
     def test_orca_failure_exits_non_zero_and_stops(self):
         with fake_orca.FakeOrca(fail="terminal send") as fake:
             code, err = send("term_x", "hi")

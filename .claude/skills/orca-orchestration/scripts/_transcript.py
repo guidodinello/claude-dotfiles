@@ -1,5 +1,6 @@
 """Shared helpers for wstat.py, wwatch2.py and wplan.py: find a Claude Code session's
 transcript from its working directory and read the worker's state out of it.
+wlaunch.py and in-worktree's worker_plan.py read the worker's plan through it too.
 
 Claude Code stores a session's transcripts in
   ${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<cwd with every non-alphanumeric char as "-">/
@@ -117,18 +118,32 @@ def plans_dir():
     return os.path.join(os.path.dirname(projects_dir()), "plans")
 
 
+class PlanRefused(ValueError):
+    """The session names a plan file that must not be read, so no plan text can be trusted."""
+
+
+def is_plan_file(path):
+    """A `.md` file under <config>/plans/, with symlinks and `..` resolved. A transcript
+    names the path and its content is handed to another session, so nothing else counts."""
+    if not isinstance(path, str) or not path:
+        return False
+    real = os.path.realpath(path)
+    return real.endswith(".md") and real.startswith(os.path.realpath(plans_dir()) + os.sep)
+
+
 def latest_plan(transcript):
-    """The plan on the session's plan menu, or None.
+    """The plan on the session's plan menu, or None. Raises PlanRefused.
 
     Claude Code keeps the plan in a file under <config>/plans/ and shows that file on the
     menu. The transcript is not a reliable copy of it: while the menu waits, the
     ExitPlanMode call has an empty input, and after a revision its `plan` field can still
     hold the previous plan. So the file wins whenever the transcript names one (an
-    ExitPlanMode planFilePath, or a Write/Edit under <config>/plans/), read as it is now.
-    A non-empty ExitPlanMode `plan` is the fallback, for transcripts without a plan file.
+    ExitPlanMode planFilePath, or a Write/Edit), read as it is now; only a path that
+    is_plan_file accepts counts. A non-empty ExitPlanMode `plan` is the fallback, for
+    transcripts without a plan file. A planFilePath that is not accepted refuses the plan
+    until a later one is: the fallback could be the previous plan.
     """
-    plans = plans_dir() + os.sep
-    text, path = None, None
+    text, path, refused = None, None, None
     for r in rows(transcript):
         m = r.get("message") or {}
         if m.get("role") != "assistant":
@@ -137,13 +152,21 @@ def latest_plan(transcript):
             if not (isinstance(b, dict) and b.get("type") == "tool_use"):
                 continue
             inp = b.get("input") or {}
+            candidate = None
             if b.get("name") == "ExitPlanMode":
                 text = inp.get("plan") or text
-                path = inp.get("planFilePath") or path
+                candidate = inp.get("planFilePath")
+                if candidate:
+                    refused = None if is_plan_file(candidate) else candidate
             elif b.get("name") in ("Write", "Edit", "MultiEdit"):
-                candidate = str(inp.get("file_path") or "")
-                if candidate.startswith(plans) and candidate.endswith(".md"):
-                    path = candidate
+                candidate = inp.get("file_path")
+            if is_plan_file(candidate):
+                path = candidate
+    if refused:
+        raise PlanRefused(
+            f"the plan file {refused} is not a .md file under {plans_dir()} (is `plansDirectory` "
+            "set?). It is not read, and the transcript's own copy of the plan can be older"
+        )
     if path:
         try:
             with open(path, encoding="utf-8") as fh:

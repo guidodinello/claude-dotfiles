@@ -36,7 +36,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -48,17 +47,9 @@ sys.dont_write_bytecode = True
 EXIT_REFUSED = 2
 EXIT_MISSING_TOOL = 3
 MAX_INLINE = 400
-MENU_PROMPT = "Would you like to proceed?"
 APPROVE_LABEL = "Yes, and use auto mode"
-REVISE_LABEL = "Tell Claude what to change"
-MENU_LINE = re.compile(r"^\s*(?:❯\s*)?(\d)\.\s+(.+?)\s*$")
 
-_TRANSCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / "orca-orchestration"
-    / "scripts"
-    / "_transcript.py"
-)
+_ORCA_SCRIPTS = Path(__file__).resolve().parents[2] / "orca-orchestration" / "scripts"
 
 
 class GateError(Exception):
@@ -67,13 +58,20 @@ class GateError(Exception):
         self.code = code
 
 
-def load_transcript_helpers() -> Any:
-    spec = importlib.util.spec_from_file_location("_transcript", _TRANSCRIPT)
+def load_orca_helpers(name: str) -> Any:
+    """A module of the orca-orchestration skill, which owns the transcript and menu reading."""
+    path = _ORCA_SCRIPTS / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise GateError(f"cannot load {_TRANSCRIPT}")
+        raise GateError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+_orca = load_orca_helpers("_orca")
+parse_menu = _orca.parse_menu
+REVISE_LABEL = _orca.REVISE_LABEL
 
 
 def run(cmd: list[str]) -> str:
@@ -91,27 +89,11 @@ def plan_sha(plan: str) -> str:
     return hashlib.sha256(plan.encode("utf-8")).hexdigest()[:12]
 
 
-def parse_menu(screen: str) -> dict[str, str] | None:
-    """Option label -> its number, for the last plan menu on screen; None if none shows."""
-    lines = screen.splitlines()
-    starts = [i for i, line in enumerate(lines) if MENU_PROMPT in line]
-    if not starts:
-        return None
-    menu: dict[str, str] = {}
-    for line in lines[starts[-1] + 1 :]:
-        match = MENU_LINE.match(line)
-        if match:
-            menu[match.group(2)] = match.group(1)
-        elif menu and line.strip() and not line.startswith(" " * 6):
-            break  # past the options; indented hint lines under an option are skipped
-    return menu or None
-
-
 def option_number(menu: dict[str, str], label: str) -> str:
-    for text, number in menu.items():
-        if text.startswith(label):
-            return number
-    raise GateError(f"the plan menu has no option {label!r}: {list(menu)}", EXIT_REFUSED)
+    number = _orca.find_option(menu, label)
+    if number is None:
+        raise GateError(f"the plan menu has no option {label!r}: {list(menu)}", EXIT_REFUSED)
+    return number
 
 
 def feedback_route(text: str) -> str:
@@ -132,10 +114,13 @@ def screen(slug: str) -> str:
 def current_plan(cwd: str, config_dir: str | None) -> str:
     if config_dir:
         os.environ["CLAUDE_CONFIG_DIR"] = config_dir
-    tx = load_transcript_helpers()
+    tx = load_orca_helpers("_transcript")
     project = tx.resolve(cwd)
     transcript = tx.latest(project) if project else None
-    plan = tx.latest_plan(transcript) if transcript else None
+    try:
+        plan = tx.latest_plan(transcript) if transcript else None
+    except tx.PlanRefused as exc:
+        raise GateError(str(exc), EXIT_REFUSED) from None
     if not plan:
         raise GateError(f"no plan in the transcript for {cwd}", EXIT_REFUSED)
     return plan

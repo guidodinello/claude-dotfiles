@@ -6,7 +6,8 @@ usage: wsend.py <handle> "<one-line text>"   text without Enter, a pause, then a
 
 The handle is passed as `--terminal <handle>`, never as a positional argument (Orca
 answers "Unknown command" to that). Text must be one line of at most 400 chars: longer
-text goes to <worktree>/.orchestrator-answers.md plus a one-line pointer.
+text goes to <worktree>/.orchestrator-answers.md plus a one-line pointer. Blank text and
+text starting with "--" are refused too: orca cannot deliver them.
 Exit: 0 sent, 1 orca failed, 2 text refused.
 """
 import argparse

@@ -41,6 +41,7 @@ Orchestrate the implementation of <story id> subtasks with the orca CLI.
   Without `--path-format=absolute`, `rev-parse --git-common-dir` can return a relative `.git` that resolves against your cwd and lands in the wrong repo.
 - **Permission rules** in the orchestrator's settings (`.claude/settings.local.json` of the session cwd), or the auto-mode classifier blocks plan approvals and watchers ("Create Unsafe Agents"):
   - `Bash(orca terminal send:*)`: approvals and answers.
+  - `Bash(<home>/.claude/skills/orca-orchestration/scripts/fb.sh:*)`: answers to a plan. `fb.sh` is called directly, so neither the rule above nor the one below covers it.
   - `Bash(<home>/.claude/scripts/py -I <home>/.claude/skills/orca-orchestration/scripts/*)`: the watchers, literally the invocation you will use.
   - `Bash(<home>/.claude/scripts/py -I <home>/.claude/skills/babysit-prs/scripts/watch.py *)`: the PR and agent watcher, a different skill directory, so the rule above does not cover it.
   - `Bash(gh pr merge:*)`: only if integration merges should run unattended.
@@ -123,7 +124,7 @@ When the profile enables it, a new screen or sizeable UI change (not copy, spaci
 - Before `wlaunch.py start` (it sends the brief prompt), wait for `<worktree>/.bootstrap-status` to read `OK` (Orca runs the Setup Script in the background). `FAILED`, or no file after a few minutes: read `<worktree>/.bootstrap.log`, fix, re-run the setup script. A setup script pasted into Orca before `record_bootstrap_status` existed never writes the file: re-paste the updated script, and until then check the result directly (env file, deps, `docker ps`).
 - `--branch` names the branch at creation (Orca adds no `<user>/` prefix), so it never exists remotely under a name without the task id.
 - The prompt is one line, at most 400 chars. The default (read the brief, plan with Open questions, wait for approval) lives in `wlaunch.py`; `--prompt` overrides it.
-- Later one-liners go through `wsend.py <handle> "<text>"`: text without `--enter`, then a separate bare Enter (`--wait-submit` rejects an empty `--text`).
+- Later one-liners go through `wsend.py <handle> "<text>"`: text without `--enter`, then a separate bare Enter (Orca refuses an empty `--text`).
 - Move the task (and the parent story, if it is the first) to the profile's in-progress status yourself. Tracker automations keyed on branch creation only fire at the worker's first push.
 
 ## 6. The brief (`.task-brief.md`)
@@ -151,9 +152,8 @@ When the profile enables it, a new screen or sizeable UI change (not copy, spaci
   - A plan or question already pending when the watcher starts is reported only after a grace period (`WWATCH_GRACE_SECS`, default 90s), so a watcher started right after an approval does not report the still-pending plan. A new plan is reported at once.
   - Permission prompts do not show in the transcript: a STUCK on an MCP tool usually is one. Read the screen.
 - **Plan ready** (pending `ExitPlanMode`): read it with `wplan.py`.
-  - To answer, pick the plan menu's "Tell Claude what to change" option (observed: **3**; read the menu first) with a one-line pointer, or `fb.sh`.
-  - Put the answers in `<worktree>/.orchestrator-answers.md`, then `wsend.py <handle> "Read .orchestrator-answers.md, fold it into the plan and re-present it"`. Keep shell-quoted texts free of apostrophes.
-  - When the plan comes back, check it contains the answers (`wplan.py <worktree> | rg <keyword>`), then approve with `wlaunch.py code <worktree> --title <task-id>-code --planner <planner handle>`. Record the coder's handle in `ids.json`; later messages and menus go to it. Never pick "Yes" on the planner's menu.
+  - To answer, put the answers in `<worktree>/.orchestrator-answers.md`, then `fb.sh <handle> "Read .orchestrator-answers.md, fold it into the plan and re-present it"`. It reads the screen, picks the plan menu's "Tell Claude what to change" option and submits the line, or refuses when no plan menu is up. Do not send the line with `wsend.py` while the menu is open: it would not pick the option. Keep shell-quoted texts free of apostrophes.
+  - When the plan comes back, check it contains the answers (`wplan.py <worktree> | rg <keyword>`), then approve with `wlaunch.py code <worktree> --title <task-id>-code --planner <planner handle>`. `code` saves the text `wplan.py` prints, and refuses, starting nothing, when there is none. A plan file outside `<config>/plans/` (the `plansDirectory` setting) is refused by both. Record the coder's handle in `ids.json`; later messages and menus go to it. Never pick "Yes" on the planner's menu.
   - Why two sessions: `opusplan` runs both phases at one effort, so the coder could not get a higher effort than the planner. The coder also starts with a small context instead of everything the planner read. The plan must therefore stand on its own: files, steps, decisions and the answers, not "as discussed".
   - The watchers follow the newest transcript in the worktree, so after `code` they report on the coder.
 - **Question** (pending `AskUserQuestion`): send the option number, then a follow-up message with any constraints.
@@ -200,7 +200,7 @@ Stack shape: in steps 1 and 3 read "integration branch" as the top branch of the
 | Symptom | Cause | Fix |
 |---|---|---|
 | Integration branch push fails in pre-push | Main checkout dependencies stale | Create the ref with `gh api .../git/refs` |
-| `--wait-submit` error on Enter | Empty `--text` is not allowed with it | Text without `--enter`, then a bare Enter |
+| `Missing value for --text` | Orca refuses an empty `--text`, and one starting with `--` | A bare Enter is `--enter` with no `--text` |
 | Watcher fires, worker still busy | `tui-idle` counts waiting on subagents | Transcript-based `wwatch2.py` |
 | Watcher reports READY right after an approval | The approved plan's tool result is not written yet | Grace period for a plan already pending at start (`WWATCH_GRACE_SECS`) |
 | `wwatch2.py` crashed with `max() iterable argument is empty` | Started before the worker wrote its first transcript | Fixed: it waits, and reports `NOTRANSCRIPT` after the idle limit; `wstat.py` exits 2 |

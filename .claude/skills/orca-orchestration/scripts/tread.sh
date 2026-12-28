@@ -1,10 +1,7 @@
 #!/bin/bash
 # usage: tread.sh <handle> [lines]
-N=${2:-60}
-L=$(orca terminal read --terminal "$1" --json | python3 -I -c "import json,sys;print(json.load(sys.stdin)['result']['terminal']['latestCursor'])")
-C=$(( L > N*4 ? L - N*4 : 0 ))
-orca terminal read --terminal "$1" --cursor $C --limit 5000 --json | python3 -I -c "
-import json,sys,re
-t=json.load(sys.stdin)['result']['terminal']['tail']
-t=[l.rstrip() for l in t if l.strip() and not re.match(r'^[·✢✳✶✻✽*]\s*\S+…',l.strip())]
-print('\n'.join(t[-int(sys.argv[1]):]))" "$N"
+# The last non-blank lines of an Orca terminal (default 60): what is on screen for a program
+# that draws its own (Claude Code, less), else its accumulated output.
+# Exit 0, with a note on stderr when there is no rendered screen. 1: orca failed. 2: bad usage.
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
+exec "$dir/../../../scripts/py" -I "$dir/_orca.py" tail "$@"
