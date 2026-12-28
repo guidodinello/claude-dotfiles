@@ -3,7 +3,8 @@
 
 usage: wlaunch.py create --repo <selector> --name <worktree-name> --base <ref> --branch <branch>
                          [--comment <text>]
-       wlaunch.py code <worktree> --title <tab-title> [--planner <handle>] [--prompt <text>] [--deep | --command <cmd>]
+       wlaunch.py code <worktree> --title <tab-title> --sha <plan-sha> [--planner <handle>] [--prompt <text>]
+                       [--deep | --command <cmd>]
        wlaunch.py start <worktree> --title <tab-title> [--prompt <text>] [--deep | --command <cmd>]
 
 Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
@@ -16,8 +17,9 @@ Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
   code    After the orchestrator read and accepted the plan: saves the pending plan, the
           same text wplan.py prints, to <worktree>/.task-plan.md, starts a fresh coder
           session in auto mode on it, and closes the planner terminal once the coder is
-          up. Refuses, starting nothing, when no plan is pending, there is no plan text, or
-          the plan file is outside <config>/plans/.
+          up. `--sha` is the plan-sha wplan.py printed with the plan you read. Refuses,
+          starting nothing, when it is missing, the pending plan is another one, no plan is
+          pending, there is no plan text, or the plan file is outside <config>/plans/.
           The planner's plan is never approved in its own session, because approving there
           starts coding on the planner's model and effort.
           Prints {"worktree": ..., "handle": ...}.
@@ -109,7 +111,15 @@ def start(worktree, title, prompt, command):
     return launch(worktree, title, prompt, command, PLAN_MODE_MARKER)
 
 
-def save_pending_plan(worktree):
+def reread_hint(worktree):
+    return (
+        f"Read the whole plan with `wplan.py {worktree}`, which prints `plan-sha: <sha>` on stderr "
+        "after it, then run `code` again with `--sha <sha>`. Nothing was started and the planner is "
+        "still open."
+    )
+
+
+def save_pending_plan(worktree, sha):
     transcript = _tx.latest(_tx.resolve(worktree))
     if not transcript:
         raise RuntimeError(f"no transcript for {worktree}")
@@ -117,10 +127,17 @@ def save_pending_plan(worktree):
     if not pending or pending.get("name") != "ExitPlanMode":
         raise RuntimeError("no plan is pending approval: read it with wplan.py once the planner presents it")
     # What wplan.py prints, not the pending call's `plan` field, which can be empty or old.
+    # Read once: the text that is checked is the text that is saved.
     # Checked before the file is opened: O_TRUNC would wipe an earlier plan.
     plan = _tx.latest_plan(transcript)
     if not plan or not plan.strip():
         raise RuntimeError(f"no plan text for {worktree}: nothing was started and the planner is still open")
+    if _tx.plan_sha(plan) != sha:
+        # The pending plan's own sha is left out: it could be pasted back without a read.
+        raise RuntimeError(
+            f"the pending plan is not the one you read (--sha {sha}): the planner presented another "
+            f"version, or the sha is mistyped. {reread_hint(worktree)}"
+        )
     path = os.path.join(worktree, ".task-plan.md")
     # The worktree is a checkout of someone's repo: a committed .task-plan.md symlink must not
     # redirect this write outside it.
@@ -147,8 +164,10 @@ def ensure_plan_excluded(worktree):
             fh.write(("\n" if existing and existing[-1] else "") + ".task-plan.md\n")
 
 
-def code(worktree, title, planner, prompt, command):
-    save_pending_plan(worktree)
+def code(worktree, sha, title, planner, prompt, command):
+    if not sha:
+        raise RuntimeError(f"--sha is missing: it says which plan you read. {reread_hint(worktree)}")
+    save_pending_plan(worktree, sha)
     ensure_plan_excluded(worktree)
     # The planner closes only once the coder is up: if the coder fails to start, the planner
     # and its pending plan are still there to retry from.
@@ -197,6 +216,8 @@ def main(argv=None):
     k = sub.add_parser("code")
     k.add_argument("worktree")
     k.add_argument("--title", required=True)
+    # Not required=True: argparse's error could not say where the sha comes from. code() refuses.
+    k.add_argument("--sha", help="the plan-sha wplan.py printed with the plan you read (required)")
     k.add_argument("--planner", help="the planner's terminal handle, closed once the coder is up")
     k.add_argument("--prompt", default=CODE_PROMPT)
     add_command_flags(k, CODE_COMMAND, DEEP_CODE_COMMAND)
@@ -209,7 +230,7 @@ def main(argv=None):
             out = start(os.path.abspath(args.worktree), args.title, args.prompt, args.command)
         else:
             _orca.refuse_unsendable(args.prompt)
-            out = code(os.path.abspath(args.worktree), args.title, args.planner, args.prompt, args.command)
+            out = code(os.path.abspath(args.worktree), args.sha, args.title, args.planner, args.prompt, args.command)
     except (_orca.OrcaError, OSError, RuntimeError, ValueError) as exc:
         print(f"wlaunch: {exc}", file=sys.stderr)
         return 1

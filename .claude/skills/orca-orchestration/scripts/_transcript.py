@@ -7,6 +7,7 @@ Claude Code stores a session's transcripts in
 and, when that name exceeds 200 chars, keeps the first 200 plus "-<hash>".
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -176,6 +177,12 @@ def latest_plan(transcript):
         except OSError:
             pass
     return text
+
+
+def plan_sha(plan):
+    """Short hash that names one version of a plan. wplan.py and worker_plan.py print it, and
+    wlaunch.py and worker_plan.py refuse to act on a plan with another one."""
+    return hashlib.sha256(plan.encode("utf-8")).hexdigest()[:12]
 
 
 def subagent_mtime(transcript):

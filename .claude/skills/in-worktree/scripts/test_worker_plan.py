@@ -115,6 +115,13 @@ class GateTest(unittest.TestCase):
                 wp.gate("w", None)
         self.assertIn("not at the plan menu", str(ctx.exception))
 
+    def test_show_prints_the_plan_then_its_sha(self):
+        out = io.StringIO()
+        with mock.patch.object(wp, "gate", return_value=({}, {}, "the plan")), \
+             contextlib.redirect_stdout(out):
+            self.assertEqual(0, wp.cmd_show(mock.Mock(slug="w", config_dir=None)))
+        self.assertEqual("the plan\n\nplan-sha: aab8f06fecd1\n", out.getvalue())
+
     def test_approve_sends_the_auto_mode_option_for_the_plan_that_was_read(self):
         info = {"agent_status": "blocked", "cwd": "/wt", "pane_id": "p"}
         sent = []

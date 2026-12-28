@@ -32,7 +32,6 @@ Exit codes: 0 done, 2 refused (no plan menu, no plan, sha mismatch), 3 herdr mis
 """
 
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -70,8 +69,10 @@ def load_orca_helpers(name: str) -> Any:
 
 
 _orca = load_orca_helpers("_orca")
+_tx = load_orca_helpers("_transcript")
 parse_menu = _orca.parse_menu
 REVISE_LABEL = _orca.REVISE_LABEL
+plan_sha = _tx.plan_sha
 
 
 def run(cmd: list[str]) -> str:
@@ -83,10 +84,6 @@ def run(cmd: list[str]) -> str:
         detail = proc.stderr.strip() or proc.stdout.strip()
         raise GateError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
     return proc.stdout
-
-
-def plan_sha(plan: str) -> str:
-    return hashlib.sha256(plan.encode("utf-8")).hexdigest()[:12]
 
 
 def option_number(menu: dict[str, str], label: str) -> str:
@@ -114,12 +111,11 @@ def screen(slug: str) -> str:
 def current_plan(cwd: str, config_dir: str | None) -> str:
     if config_dir:
         os.environ["CLAUDE_CONFIG_DIR"] = config_dir
-    tx = load_orca_helpers("_transcript")
-    project = tx.resolve(cwd)
-    transcript = tx.latest(project) if project else None
+    project = _tx.resolve(cwd)
+    transcript = _tx.latest(project) if project else None
     try:
-        plan = tx.latest_plan(transcript) if transcript else None
-    except tx.PlanRefused as exc:
+        plan = _tx.latest_plan(transcript) if transcript else None
+    except _tx.PlanRefused as exc:
         raise GateError(str(exc), EXIT_REFUSED) from None
     if not plan:
         raise GateError(f"no plan in the transcript for {cwd}", EXIT_REFUSED)

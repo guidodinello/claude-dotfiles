@@ -112,5 +112,10 @@ class LatestPlanTest(unittest.TestCase):
         self.assertEqual("the field", self.latest([write, plan_row({"plan": "the field"})]))
 
 
+class PlanShaTest(unittest.TestCase):
+    def test_the_sha_is_the_first_12_hex_digits_of_the_sha256(self):
+        self.assertEqual("aab8f06fecd1", tx.plan_sha("the plan"))
+
+
 if __name__ == "__main__":
     unittest.main()
