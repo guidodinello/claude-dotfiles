@@ -69,7 +69,7 @@ class RenderInBatchesTest(unittest.TestCase):
 
     def render(self, client: FakeImagesClient, count: int) -> None:
         ids = [f"1:{n}" for n in range(count)]
-        fs.render_in_batches(client, "key", ids, {i: Path(f"{i}.png") for i in ids})
+        list(fs.render_in_batches(client, "key", ids, {i: Path(f"{i}.png") for i in ids}))
 
     def test_171_frames_go_out_in_4_calls_of_at_most_50(self):
         client = FakeImagesClient()

@@ -13,6 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import figma_snapshot as fs  # ty: ignore[unresolved-import]
+from fake_figma import FakeFigma, FigmaCase, frame, page  # ty: ignore[unresolved-import]
 
 dt = fs.dt
 
@@ -94,6 +95,66 @@ class Tier1LedgerTest(unittest.TestCase):
                          ("/files/x/nodes", True, 92649, "low"))
         with self.assertRaisesRegex(fs.SnapshotError, "Retry-After that ends"):
             client.get("/files/x/nodes?ids=1:1", tier=1)
+
+    def test_recent_counts_7_days_across_the_month_boundary(self):
+        self.seed([{"at": a, "call": "/files/x"} for a in
+                   ("2026-11-24T11:59Z", "2026-11-24T12:01Z", "2026-11-30T09:00Z", "2026-12-01T10:00Z")])
+        self.assertEqual(self.ledger().recent(now=at("2026-12-01T12:00Z")), 3)
+
+    def test_recent_leaves_out_refused_calls(self):
+        self.seed([{"at": "2026-12-01T10:00Z", "call": "/files/x", "refused": True, "retry_after": 1}])
+        self.assertEqual(self.ledger().recent(now=at("2026-12-01T12:00Z")), 0)
+
+    def test_recent_reads_the_stamps_people_type_by_hand(self):
+        self.seed([{"at": a, "call": "by hand"} for a in
+                   ("2026-11-30", "2026-11-30T10:00:05Z", "2026-11-30T10:00", "2026-11-01", "2026-11-01T10:00:05+02:00")])
+        self.assertEqual(self.ledger().recent(now=at("2026-12-01T12:00Z")), 3)
+
+    def test_recent_counts_an_entry_whose_stamp_is_unreadable(self):
+        self.path.write_text(json.dumps({"2026-01": [{"at": "last tuesday"}, {"at": None}, {"call": "no stamp"}]}))
+        self.assertEqual(self.ledger().recent(now=at("2026-12-01T12:00Z")), 3)
+
+
+class WeeklyWarningTest(FigmaCase):
+    WARNING = "Tier 1 calls in the last 7 days"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.target = {"name": "app", "file_key": "KEY", "nodes": ["0:1"]}
+        self.configure(self.target)
+        self.figma = FakeFigma(page("0:1", "Flows", frame("1:1", "Welcome")))
+
+    def test_a_call_at_the_threshold_warns_and_still_goes_out(self):
+        self.seed_ledger([stamp(days_ago=1)] * 7)
+        code, _, err = self.run_cli(self.figma, "pull", "app", "--no-render")
+        self.assertIn(f"warning: 7 {self.WARNING}", err)
+        self.assertIn("after 8 in 7 days", err)
+        self.assertEqual((code, len(self.figma.tier1)), (0, 1))
+
+    def test_below_the_threshold_there_is_no_warning(self):
+        self.seed_ledger([stamp(days_ago=1)] * 6 + [stamp(days_ago=8)] * 5)
+        code, _, err = self.run_cli(self.figma, "pull", "app", "--no-render")
+        self.assertEqual((code, len(self.figma.tier1)), (0, 1))
+        self.assertNotIn(self.WARNING, err)
+
+    def test_targets_json_sets_the_threshold(self):
+        self.configure(self.target, tier1_weekly_warning=2)
+        self.seed_ledger([stamp(days_ago=1)] * 2)
+        _, _, err = self.run_cli(self.figma, "pull", "app", "--no-render")
+        self.assertIn("tier1_weekly_warning is 2", err)
+
+    def test_every_dry_run_that_would_spend_a_call_warns(self):
+        self.run_cli(self.figma, "pull", "app", "--no-render")
+        saved = str(self.root / "app" / "nodes.json")
+        self.seed_ledger([stamp(days_ago=1)] * 7)
+        self.figma.tier1.clear()
+        for args in (["pull", "app", "--force"], ["pull", "app", "--nodes-json", saved, "--render"],
+                     ["export", "app", "1:1"]):
+            with self.subTest(args=args[0:3]):
+                _, out, err = self.run_cli(self.figma, *args, "--dry-run")
+                self.assertIn("nothing spent", out)
+                self.assertIn(f"warning: 7 {self.WARNING}", err)
+        self.assertEqual(self.figma.tier1, [])
 
 
 if __name__ == "__main__":
