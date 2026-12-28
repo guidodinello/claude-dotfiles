@@ -6,7 +6,8 @@ wlaunch.py and wsend.py import it, and fb.sh and tread.sh run it:
   _orca.py feedback <handle> "<text>"   see fb.sh
   _orca.py tail <handle> [lines]        see tread.sh
 
-in-worktree's worker_plan.py imports the plan-menu reading (parse_menu, REVISE_LABEL).
+in-worktree's worker_plan.py imports the plan-menu reading (parse_menu, find_option,
+ends_with_menu, REVISE_LABEL).
 
 The binary is `$ORCA_BIN` (default `orca`) so tests can point it at a fake.
 """
