@@ -30,7 +30,8 @@ UNSAFE = {
     "event attribute in capitals": ("event attribute 'onclick'", svg('<path ONCLICK="alert(1)"/>')),
     "external href": ("external reference", svg('<image href="https://evil.example/x.png"/>')),
     "external xlink:href": ("external reference", svg(f'<use xlink:href="https://evil.example/x.svg#a" {XLINK}/>')),
-    "javascript href": ("external reference", svg('<a href="javascript:alert(1)"><path/></a>')),
+    "javascript href": ("external reference", svg('<use href="javascript:alert(1)"/>')),
+    "link": ("<a> element", svg('<a href="#x"><path/></a>')),
     "data href": ("external reference", svg('<image href="data:image/png;base64,AAAA"/>')),
     "href that starts with a space": ("external reference", svg('<use href=" https://evil.example/#a"/>')),
     "xml:base": ("something from outside: base", svg('<use href="#a"/>', 'xml:base="https://evil.example/"')),
@@ -39,18 +40,25 @@ UNSAFE = {
     "escaped url()": ("something from outside: style", svg(r'<path style="fill:u\72l(https://evil.example/#a)"/>')),
     "image-set()": ("something from outside: style", svg("""<path style="mask:image-set('https://evil.example/x' 1x)"/>""")),
     "style element": ("<style>", svg("<style>@import 'https://evil.example/x.css';</style>")),
-    "set element": ("<set>", svg('<a><set attributeName="href" to="javascript:alert(1)"/></a>')),
-    "animate element": ("<animate>", svg('<a><animate attributeName="href" values="javascript:alert(1)"/></a>')),
-    "HTML in foreignObject": ("non-SVG element", svg('<foreignObject><p xmlns="http://www.w3.org/1999/xhtml">x</p></foreignObject>')),
+    "set element": ("<set>", svg('<use><set attributeName="href" to="javascript:alert(1)"/></use>')),
+    "animate element": ("<animate>", svg('<use><animate attributeName="href" values="javascript:alert(1)"/></use>')),
+    "HTML in foreignObject": ("<foreignObject>", svg('<foreignObject><p xmlns="http://www.w3.org/1999/xhtml">x</p></foreignObject>')),
+    "HTML element": ("xhtml}p> element", svg('<g><p xmlns="http://www.w3.org/1999/xhtml">x</p></g>')),
+    "iframe in the SVG namespace": ("<iframe>", svg('<g><iframe srcdoc="x"/></g>')),
+    "comment that HTML ends early": ("a comment", svg("<!--><img src=x onerror=alert(1)>-->")),
+    "CDATA that HTML ends early": ("a CDATA", svg("<desc><g><![CDATA[x><img src=x onerror=alert(1)>]]></g></desc>")),
+    "desc, whose content HTML reads as HTML": ("<desc>", svg("<desc>x</desc>")),
     "stylesheet instruction": ("processing instruction", b'<?xml-stylesheet href="https://evil.example/x.css"?>' + svg()),
     "doctype": ("DOCTYPE", b"<!DOCTYPE svg>" + svg()),
     "entity bomb": ("DOCTYPE", b'<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]>' + svg("<text>&b;</text>")),
-    "script in UTF-16": ("<script>", svg("<script/>").decode().encode("utf-16")),
+    "script in UTF-16": ("not UTF-8", svg("<script/>").decode().encode("utf-16")),
     "HTML root": ("root element is 'html'", b"<html><body/></html>"),
     "svg root without the namespace": ("root element is 'svg'", b"<svg/>"),
     "svg inside another root": ("root element is 'x'", b"<x>" + svg() + b"</x>"),
     "truncated": ("doesn't parse", svg("<path/>")[:-6]),
-    "not XML": ("doesn't parse", b"\x89PNG\r\n"),
+    "doctype in UTF-16 without a byte order mark": ("NUL", ("<!DOCTYPE svg>" + svg().decode()).encode("utf-16-le")),
+    "PNG": ("not UTF-8", b"\x89PNG\r\n"),
+    "not XML": ("doesn't parse", b"Internal error"),
     "empty": ("doesn't parse", b""),
 }
 
@@ -142,6 +150,22 @@ class ExportTest(FigmaCase):
         code, _, _ = self.run_cli(self.figma, "export", "app", self.IDS[0], "--out", str(self.root / "targets.json"))
         self.assertIn("no call made", str(code))
         self.assertEqual(self.figma.tier1, [])
+
+    def test_an_export_that_writes_nothing_leaves_no_empty_folder(self):
+        self.figma.images["9:9"] = None
+        self.run_cli(self.figma, "export", "app", "9:9")
+        self.figma.refuse_images_from_call = 1
+        for args in (["9:9"], ["9:9", "--out", str(self.root / "assets" / "icons")]):
+            self.run_cli(self.figma, "export", "app", *args)  # a 429, then the block it records
+        self.assertEqual(len(self.figma.tier1), 2)
+        self.assertEqual([p.name for p in self.root.iterdir() if p.is_dir()], [])
+
+    def test_an_output_folder_that_was_already_there_is_kept(self):
+        (self.root / "icons").mkdir()
+        (self.root / "icons" / "mine.txt").write_text("x")
+        self.figma.images["9:9"] = None
+        self.run_cli(self.figma, "export", "app", "9:9", "--out", str(self.root / "icons"))
+        self.assertTrue((self.root / "icons" / "mine.txt").exists())
 
     def test_the_monthly_budget_applies(self):
         self.seed_ledger([fs.utc_stamp()] * 15)
