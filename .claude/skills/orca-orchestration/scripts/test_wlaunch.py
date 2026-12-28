@@ -277,6 +277,26 @@ class Code(unittest.TestCase):
                 self.assertEqual([], fake.calls())
                 self.assertEqual("earlier plan", self.saved_plan())
 
+    def test_a_plan_file_outside_the_plans_folder_is_refused_and_not_replaced(self):
+        earlier = os.path.join(self.path, ".task-plan.md")
+        with open(earlier, "w", encoding="utf-8") as fh:
+            fh.write("earlier plan")
+        self.transcript(self.plan_row("old plan", planFilePath="/project/plans/p.md"))
+        with fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:
+            code, _, err = self.code()
+            self.assertEqual(1, code)
+            self.assertIn("plansDirectory", err)
+            self.assertEqual([], fake.calls())
+        self.assertEqual("earlier plan", self.saved_plan())
+        wplan = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wplan.py")
+        proc = subprocess.run(
+            [sys.executable, "-I", wplan, self.path], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(2, proc.returncode)
+        self.assertEqual("", proc.stdout)
+        self.assertIn("plansDirectory", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
     def test_deep_launches_the_stronger_coder(self):
         self.transcript(self.plan_row("p"))
         with fake_orca.FakeOrca(previews=(AUTO, AUTO)) as fake:

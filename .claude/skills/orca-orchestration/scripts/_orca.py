@@ -29,7 +29,8 @@ MENU_PROMPT = "Would you like to proceed?"
 REVISE_LABEL = "Tell Claude what to change"
 MENU_LINE = re.compile(r"^\s*(?:❯\s*)?(\d)\.\s+(.+?)\s*$")
 # The line Claude Code draws under the plan menu's options. It can be cut short (no "esc to
-# cancel") or, in a narrow terminal, wrapped.
+# cancel") or, in a narrow terminal, wrapped. Both at once is refused: with no end marker the
+# second line could be anything, a live prompt under quoted text included.
 FOOTER_START = "ctrl+g to edit"
 FOOTER_END = "esc to cancel"
 
@@ -145,7 +146,7 @@ def ends_with_menu(screen: str) -> bool:
             return (
                 first.startswith(FOOTER_START)
                 and FOOTER_END not in first
-                and wrap.endswith(FOOTER_END)
+                and f"{first} {wrap}".endswith(FOOTER_END)  # the wrap may split the marker
             )
     return False
 

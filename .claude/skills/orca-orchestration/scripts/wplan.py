@@ -2,7 +2,7 @@
 """Print the latest ExitPlanMode plan from a worker's transcript.
 
 usage: wplan.py <worktree-path | transcript-dir-name>
-Exit 2 when there is no transcript or no plan yet.
+Exit 2 when there is no transcript or no plan yet, or the plan file is refused.
 """
 import importlib.util
 import os
@@ -22,7 +22,11 @@ transcript = tx.latest(project)
 if not transcript:
     print(f"no transcript yet in {project}", file=sys.stderr)
     sys.exit(2)
-plan = tx.latest_plan(transcript)
+try:
+    plan = tx.latest_plan(transcript)
+except tx.PlanRefused as exc:
+    print(exc, file=sys.stderr)
+    sys.exit(2)
 if plan is None:
     print("no plan yet", file=sys.stderr)
     sys.exit(2)

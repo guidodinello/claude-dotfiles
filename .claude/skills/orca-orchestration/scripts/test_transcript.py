@@ -61,32 +61,55 @@ class LatestPlanTest(unittest.TestCase):
                  "input": {"file_path": plan_file, "content": "pending plan"}}]}}
             self.assertEqual("pending plan", self.latest([write, plan_row({})]))
 
-    def test_a_plan_file_path_outside_the_plans_folder_is_ignored(self):
-        # The text goes into a worktree: a transcript must not pick any file on the machine.
-        with tempfile.TemporaryDirectory() as config, \
-             unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
-            plans = os.path.join(config, "plans")
-            os.makedirs(plans)
-            outside = os.path.join(config, "secret.md")
-            with open(outside, "w", encoding="utf-8") as fh:
-                fh.write("not a plan")
-            link = os.path.join(plans, "link.md")
-            os.symlink(outside, link)
-            for name, path in (("outside", outside), ("symlink", link),
-                               ("dot-dot", os.path.join(plans, "..", "secret.md"))):
-                with self.subTest(name):
-                    rows = [plan_row({"plan": "the field", "planFilePath": path})]
-                    self.assertEqual("the field", self.latest(rows))
+    def plans(self):
+        """A config dir with plans/p.md in it: (config, plan file, patch of the env)."""
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
+        plan_file = os.path.join(config.name, "plans", "p.md")
+        os.makedirs(os.path.dirname(plan_file))
+        with open(plan_file, "w", encoding="utf-8") as fh:
+            fh.write("the file")
+        env = unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config.name})
+        env.start()
+        self.addCleanup(env.stop)
+        return config.name, plan_file
 
-    def test_a_refused_path_does_not_drop_the_plan_file_named_before_it(self):
-        with tempfile.TemporaryDirectory() as config, \
-             unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
-            plan_file = os.path.join(config, "plans", "p.md")
-            os.makedirs(os.path.dirname(plan_file))
-            with open(plan_file, "w", encoding="utf-8") as fh:
-                fh.write("the file")
-            rows = [plan_row({"planFilePath": plan_file}), plan_row({"planFilePath": "/etc/hosts"})]
-            self.assertEqual("the file", self.latest(rows))
+    def test_a_plan_file_path_outside_the_plans_folder_refuses_the_plan(self):
+        # Not read, since the text goes into a worktree. And not replaced by the `plan`
+        # field, which can still hold the previous plan.
+        config, plan_file = self.plans()
+        outside = os.path.join(config, "secret.md")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("not a plan")
+        link = os.path.join(os.path.dirname(plan_file), "link.md")
+        os.symlink(outside, link)
+        dot_dot = os.path.join(os.path.dirname(plan_file), "..", "secret.md")
+        for name, path in (("outside", outside), ("symlink", link), ("dot-dot", dot_dot)):
+            with self.subTest(name), self.assertRaisesRegex(tx.PlanRefused, "plansDirectory"):
+                self.latest([plan_row({"plan": "old plan", "planFilePath": path})])
+
+    def test_a_rejected_path_is_not_covered_up_by_what_came_before_or_after_it(self):
+        _, plan_file = self.plans()
+        rejected = plan_row({"plan": "old plan", "planFilePath": "/project/plans/p.md"})
+        cases = {
+            "an older plan file": [plan_row({"planFilePath": plan_file}), rejected],
+            "the pending call, with its empty input": [rejected, plan_row({})],
+        }
+        for name, rows in cases.items():
+            with self.subTest(name), self.assertRaises(tx.PlanRefused):
+                self.latest(rows)
+
+    def test_a_later_plan_file_in_the_plans_folder_replaces_a_rejected_one(self):
+        _, plan_file = self.plans()
+        rows = [plan_row({"planFilePath": "/project/plans/p.md"}),
+                plan_row({"planFilePath": plan_file})]
+        self.assertEqual("the file", self.latest(rows))
+
+    def test_writing_a_file_outside_the_plans_folder_names_no_plan(self):
+        write = {"message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "w", "name": "Write",
+             "input": {"file_path": "/project/notes.md"}}]}}
+        self.assertEqual("the field", self.latest([write, plan_row({"plan": "the field"})]))
 
 
 if __name__ == "__main__":

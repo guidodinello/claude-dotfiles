@@ -51,6 +51,8 @@ FOOTERS = (
     ("   ctrl+g to edit in VS Code · ~/.claude/plans/some-plan.md",),
     ("", "   ctrl+g to edit in Nvim · ~/.claude/plans/a-long-name.md ·", "   esc to cancel"),
     ("   esc to cancel",),
+    ("   ctrl+g to edit in Nvim · ~/.claude/plans/p.md · esc to", "   cancel"),
+    ("   ctrl+g to edit in Nvim · ~/.claude/plans/p.md · esc", "   to cancel"),
 )
 
 
@@ -117,6 +119,8 @@ class Feedback(unittest.TestCase):
             ) + (" ❯ 1. Yes",),
             "input box": FIRST_MENU + ("────", "❯ ", "────"),
             "shell prompt": FIRST_MENU + ("Continue? [y/N]",),
+            "shell prompt under a footer cut short": FIRST_MENU[:-1]
+            + ("   ctrl+g to edit in Nvim · p.md", "Continue? [y/N]"),
             "no cursor on the options": tuple(line.replace("❯", " ") for line in FIRST_MENU),
         }
         for name, screen in cases.items():

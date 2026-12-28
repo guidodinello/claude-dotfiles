@@ -117,7 +117,10 @@ def current_plan(cwd: str, config_dir: str | None) -> str:
     tx = load_orca_helpers("_transcript")
     project = tx.resolve(cwd)
     transcript = tx.latest(project) if project else None
-    plan = tx.latest_plan(transcript) if transcript else None
+    try:
+        plan = tx.latest_plan(transcript) if transcript else None
+    except tx.PlanRefused as exc:
+        raise GateError(str(exc), EXIT_REFUSED) from None
     if not plan:
         raise GateError(f"no plan in the transcript for {cwd}", EXIT_REFUSED)
     return plan

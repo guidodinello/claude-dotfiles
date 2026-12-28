@@ -118,6 +118,10 @@ def plans_dir():
     return os.path.join(os.path.dirname(projects_dir()), "plans")
 
 
+class PlanRefused(ValueError):
+    """The session names a plan file that must not be read, so no plan text can be trusted."""
+
+
 def is_plan_file(path):
     """A `.md` file under <config>/plans/, with symlinks and `..` resolved. A transcript
     names the path and its content is handed to another session, so nothing else counts."""
@@ -128,7 +132,7 @@ def is_plan_file(path):
 
 
 def latest_plan(transcript):
-    """The plan on the session's plan menu, or None.
+    """The plan on the session's plan menu, or None. Raises PlanRefused.
 
     Claude Code keeps the plan in a file under <config>/plans/ and shows that file on the
     menu. The transcript is not a reliable copy of it: while the menu waits, the
@@ -136,9 +140,10 @@ def latest_plan(transcript):
     hold the previous plan. So the file wins whenever the transcript names one (an
     ExitPlanMode planFilePath, or a Write/Edit), read as it is now; only a path that
     is_plan_file accepts counts. A non-empty ExitPlanMode `plan` is the fallback, for
-    transcripts without a plan file.
+    transcripts without a plan file. A planFilePath that is not accepted refuses the plan
+    until a later one is: the fallback could be the previous plan.
     """
-    text, path = None, None
+    text, path, refused = None, None, None
     for r in rows(transcript):
         m = r.get("message") or {}
         if m.get("role") != "assistant":
@@ -151,10 +156,17 @@ def latest_plan(transcript):
             if b.get("name") == "ExitPlanMode":
                 text = inp.get("plan") or text
                 candidate = inp.get("planFilePath")
+                if candidate:
+                    refused = None if is_plan_file(candidate) else candidate
             elif b.get("name") in ("Write", "Edit", "MultiEdit"):
                 candidate = inp.get("file_path")
             if is_plan_file(candidate):
                 path = candidate
+    if refused:
+        raise PlanRefused(
+            f"the plan file {refused} is not a .md file under {plans_dir()} (is `plansDirectory` "
+            "set?). It is not read, and the transcript's own copy of the plan can be older"
+        )
     if path:
         try:
             with open(path, encoding="utf-8") as fh:

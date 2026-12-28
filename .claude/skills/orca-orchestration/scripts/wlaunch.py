@@ -16,7 +16,8 @@ Two steps, because make-brief.py writes <worktree>/.task-brief.md in between:
   code    After the orchestrator read and accepted the plan: saves the pending plan, the
           same text wplan.py prints, to <worktree>/.task-plan.md, starts a fresh coder
           session in auto mode on it, and closes the planner terminal once the coder is
-          up. Refuses, starting nothing, when no plan is pending or there is no plan text.
+          up. Refuses, starting nothing, when no plan is pending, there is no plan text, or
+          the plan file is outside <config>/plans/.
           The planner's plan is never approved in its own session, because approving there
           starts coding on the planner's model and effort.
           Prints {"worktree": ..., "handle": ...}.
