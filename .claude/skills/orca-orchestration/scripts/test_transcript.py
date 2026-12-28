@@ -39,7 +39,8 @@ class LatestPlanTest(unittest.TestCase):
 
     def test_the_plan_file_wins_over_a_stale_plan_field(self):
         # After a revision the pending ExitPlanMode can still carry the previous plan.
-        with tempfile.TemporaryDirectory() as config:
+        with tempfile.TemporaryDirectory() as config, \
+             unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
             plans = os.path.join(config, "plans")
             os.makedirs(plans)
             plan_file = os.path.join(plans, "p.md")
@@ -59,6 +60,33 @@ class LatestPlanTest(unittest.TestCase):
                 {"type": "tool_use", "id": "w", "name": "Write",
                  "input": {"file_path": plan_file, "content": "pending plan"}}]}}
             self.assertEqual("pending plan", self.latest([write, plan_row({})]))
+
+    def test_a_plan_file_path_outside_the_plans_folder_is_ignored(self):
+        # The text goes into a worktree: a transcript must not pick any file on the machine.
+        with tempfile.TemporaryDirectory() as config, \
+             unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
+            plans = os.path.join(config, "plans")
+            os.makedirs(plans)
+            outside = os.path.join(config, "secret.md")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("not a plan")
+            link = os.path.join(plans, "link.md")
+            os.symlink(outside, link)
+            for name, path in (("outside", outside), ("symlink", link),
+                               ("dot-dot", os.path.join(plans, "..", "secret.md"))):
+                with self.subTest(name):
+                    rows = [plan_row({"plan": "the field", "planFilePath": path})]
+                    self.assertEqual("the field", self.latest(rows))
+
+    def test_a_refused_path_does_not_drop_the_plan_file_named_before_it(self):
+        with tempfile.TemporaryDirectory() as config, \
+             unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
+            plan_file = os.path.join(config, "plans", "p.md")
+            os.makedirs(os.path.dirname(plan_file))
+            with open(plan_file, "w", encoding="utf-8") as fh:
+                fh.write("the file")
+            rows = [plan_row({"planFilePath": plan_file}), plan_row({"planFilePath": "/etc/hosts"})]
+            self.assertEqual("the file", self.latest(rows))
 
 
 if __name__ == "__main__":

@@ -30,14 +30,14 @@ The orchestrator runs from the project's working directory, so call the scripts 
 | `wstat.py <worker> [chars]` | Pending tool and last text from a worker's transcript. Exit 2 before the first transcript write |
 | `wlaunch.py create --repo <sel> --name <wt> --base <ref> --branch <branch>` | Create the worktree with its final branch name and no parent; prints `{worktree, branch}` |
 | `wlaunch.py start <worktree> --title <t>` | Needs `.task-brief.md`. Opens the planner (`DEFAULT_COMMAND` in `wlaunch.py`) in plan mode, waits for "plan mode on", sends the one-line prompt; prints `{worktree, handle}` for `ids.json` |
-| `wlaunch.py code <worktree> --title <t> --planner <handle>` | After you read and accepted the plan: saves the pending plan to `.task-plan.md`, starts the coder (`CODE_COMMAND`) in auto mode on it, then closes the planner; prints `{worktree, handle}`. Refuses when no plan is pending |
-| `wsend.py <handle> "<text>"` / `--menu <n>` | Send one line (text, then a bare Enter) or a bare menu number. Refuses multi-line or over 400 chars: use the answers file |
+| `wlaunch.py code <worktree> --title <t> --planner <handle>` | After you read and accepted the plan: saves what `wplan.py` prints to `.task-plan.md`, starts the coder (`CODE_COMMAND`) in auto mode on it, then closes the planner; prints `{worktree, handle}`. Refuses, starting nothing, when no plan is pending or there is no plan text |
+| `wsend.py <handle> "<text>"` / `--menu <n>` | Send one line (text, then a bare Enter) or a bare menu number. Refuses blank text and text starting with `--`, and multi-line or over 400 chars: for those use the answers file |
 | `wwatch2.py [--follow] <minutes> <worker>...` | Block until READY (plan or question), PR (the worker's own `gh pr create`), IDLE, STUCK, NOTRANSCRIPT, DEAD (no live claude in the worktree; a reviewer session there hides it) or TIMEOUT. One-shot: run it in the background. `--follow`: one line per event, each once; run it under Monitor |
 | `../babysit-prs/scripts/watch.py -R <repo> --pr <n>... --agent <id>...` | Durable watcher for PRs (merged, review, label, failed check, conflict) and herdr agents, one line per event, re-arms itself. Use it instead of any hand-written `seq`/`sleep` loop. Flags and rules: the babysit-prs skill, "Loop until clear". Invoke as `<home>/.claude/scripts/py -I <home>/.claude/skills/babysit-prs/scripts/watch.py ...` |
 | `wplan.py <worker>` | Print the latest `ExitPlanMode` plan |
 | `repo_facts.py <owner/repo[@branch]>...` | Live GitHub facts per repo (archived, merge methods, approvals, required checks, workflows), read-only, to compare with the profile's repo table |
-| `fb.sh <handle> "<text>"` | Pick "Tell Claude what to change" (option 3) on the plan menu and submit one short line |
-| `tread.sh <handle> [lines]` | Tail an Orca terminal. Noisy for TUIs; prefer the transcript |
+| `fb.sh <handle> "<text>"` | Pick "Tell Claude what to change" on the plan menu and submit one short line. Reads the screen first and refuses, typing nothing, when no plan menu is up |
+| `tread.sh <handle> [lines]` | Last lines of an Orca terminal: the rendered screen of a TUI, else its output. For what a worker did, prefer the transcript |
 | `make-brief.py <run-dir> <task-key>` | Generate `.task-brief.md` from the run folder. A template: copy and adapt per project |
 
 `<worker>` is the worktree's absolute path. The scripts derive the transcript dir the way Claude Code does: `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<path with every non-alphanumeric character replaced by "-">` (first 200 chars plus a hash suffix when longer). A transcript dir name, or a name relative to `$ORCA_WORKSPACES` (default `~/orca/workspaces`, sanitized the same way), is also accepted.
