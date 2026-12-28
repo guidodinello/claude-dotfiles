@@ -2,8 +2,8 @@
 """Print the latest ExitPlanMode plan from a worker's transcript.
 
 usage: wplan.py <worktree-path | transcript-dir-name>
-Stdout is the plan alone. The last line, `plan-sha: <sha>`, goes to stderr, so a pipe or a
-redirect never gets it: it names the version you read, and `wlaunch.py code --sha` takes it.
+Stdout is the plan alone. The last line, `plan-sha: <sha>`, is on stderr, not on stdout: it
+names the version you read, and `wlaunch.py code --sha` takes it.
 Exit 2 when there is no transcript or no plan yet, or the plan file is refused.
 """
 import importlib.util
