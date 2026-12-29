@@ -16,7 +16,8 @@ Reproduces the recipe the orchestrator used to type by hand:
      be waiting on its own sub-agents
   5. let the reviewer finish its own label swap (idle is meaningful once the review
      exists), then reconcile the labels from the posted review
-  6. close the workspace and remove the worktree (unless --keep)
+  6. close the workspace, check that it closed, and remove the worktree (unless --keep).
+     A workspace that does not close is a WARNING, and its worktree is kept
 
 Labels, decided from the posted review only:
   clean (body says "No issues found", the review has no inline comments, and the
@@ -36,18 +37,20 @@ a further one is refused.
 Run it with run_in_background; it prints one `HH:MM:SS text` line per step.
 
 Exit codes
-  0    review posted, labels reconciled
+  0    review posted, labels reconciled. With a `WARNING rev<N> was not closed` line, the
+       workspace and worktree are still there
   2    refused: not in herdr, PR not open or a draft, workspace limit, or rev<N> exists
   3    gh, git, herdr or watch.py missing
   124  no review within --timeout; labels untouched, workspace and worktree kept
   1    any other failure, including the PR being merged or closed mid-review (a step's
        stderr is printed); labels untouched, workspace and worktree kept
-After 124 or 1 the `rev<N>` workspace is still open and blocks a re-spawn: read it with
+After 124, 1 or that WARNING the `rev<N>` workspace is still open and blocks a re-spawn: read it with
 `herdr agent read rev<N>`, then `herdr workspace close <id>`. A leftover worktree is
 removed automatically by the next run.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -57,6 +60,9 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "in-worktree" / "scripts"))
+import herdr  # noqa: E402
 
 EXIT_REFUSED = 2
 EXIT_MISSING_TOOL = 3
@@ -144,27 +150,6 @@ def label_edit_args(clean: bool, present: set[str]) -> list[str]:
     return args
 
 
-def is_start_race(exc: SpawnError) -> bool:
-    """herdr rejects an agent start while the new pane is not settled yet.
-
-    agent_pane_busy: the pane's shell is not ready. agent_name_not_found: the name
-    "no longer owns the target terminal" right after workspace create.
-    """
-    text = str(exc)
-    return "agent_pane_busy" in text or "agent_name_not_found" in text
-
-
-def retry_start_race(fn: Any, attempts: int = 8, delay: float = 2.0, sleep: Any = time.sleep) -> Any:
-    """Call fn, retrying only the start-race errors (about attempts * delay seconds in all), then fail."""
-    for attempt in range(attempts):
-        try:
-            return fn()
-        except SpawnError as exc:
-            if not is_start_race(exc) or attempt == attempts - 1:
-                raise
-            sleep(delay)
-
-
 def with_retry(fn: Any, attempts: int = 3, delay: float = 5.0, sleep: Any = time.sleep) -> Any:
     """Call fn, retrying SpawnError (a transient gh failure) before giving up."""
     for attempt in range(attempts):
@@ -182,7 +167,7 @@ def run(cmd: list[str], cwd: str | None = None, check: bool = True) -> str:
     except FileNotFoundError as exc:
         raise SpawnError(f"{cmd[0]} is not installed", EXIT_MISSING_TOOL) from exc
     if check and proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip()  # herdr reports errors as JSON on stdout
+        detail = proc.stderr.strip() or proc.stdout.strip()
         raise SpawnError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
     return proc.stdout
 
@@ -275,8 +260,7 @@ def spawn(args: argparse.Namespace) -> int:
         raise SpawnError(f"PR {pr} is {info['state']}, not OPEN", EXIT_REFUSED)
     if info.get("isDraft"):
         raise SpawnError(f"PR {pr} is a draft; /code-review skips drafts", EXIT_REFUSED)
-    workspaces = run_json(["herdr", "workspace", "list"])["result"]["workspaces"]
-    check_capacity(workspaces, pr, args.max_concurrent)
+    check_capacity(herdr.workspaces(), pr, args.max_concurrent)
 
     baseline = {r["id"] for r in fetch_reviews(repo, pr)}
     worktree = Path(repo_dir).parent / f"{Path(repo_dir).name}-wt-{name}"
@@ -292,49 +276,17 @@ def spawn(args: argparse.Namespace) -> int:
         run(["git", "worktree", "add", "-q", "--detach", str(worktree), f"origin/{info['headRefName']}"], repo_dir)
         reviewed_sha = run(["git", "rev-parse", "HEAD"], str(worktree)).strip()
         log(f"worktree {worktree} at {reviewed_sha[:7]}")
-        created = run_json(
-            [
-                "herdr",
-                "workspace",
-                "create",
-                "--cwd",
-                str(worktree),
-                "--label",
-                name,
-                "--env",
-                f"CLAUDE_CONFIG_DIR={config_dir}",
-                "--no-focus",
-            ]
-        )["result"]
-        workspace_id = created["workspace"]["workspace_id"]
-        pane = created["root_pane"]["pane_id"]
-        start_cmd = [
-            "herdr",
-            "agent",
-            "start",
-            name,
-            "--kind",
-            "claude",
-            "--pane",
-            pane,
-            "--",
-            "--model",
-            "sonnet",
-            "--effort",
-            "high",
-            "--permission-mode",
-            "auto",
-        ]
-        retry_start_race(lambda: run(start_cmd))  # the new pane may not be settled yet
-        run(["herdr", "agent", "wait", name, "--until", "idle", "--timeout", "60000"])
-        run(["herdr", "agent", "prompt", name, render_brief(pr, repo, args.context)])
+        workspace_id, pane = herdr.open_workspace(name, str(worktree), config_dir)
+        claude_args = ["--model", "sonnet", "--effort", "high", "--permission-mode", "auto"]
+        herdr.start_claude(name, pane, claude_args, render_brief(pr, repo, args.context))
         log(f"{name} started, waiting for the review on PR {pr}")
 
         review = wait_for_review(repo, pr, baseline, state_file, args.timeout * 60)
         log(f"review {review['id']} posted: {review.get('html_url', '')}")
         # The reviewer swaps labels itself right after posting; wait for it to finish
         # before reconciling, or its edit can land after ours. Idle means something now.
-        run(["herdr", "agent", "wait", name, "--until", "idle", "--timeout", "300000"], check=False)
+        with contextlib.suppress(herdr.HerdrError):  # still busy after 5 min: reconcile anyway
+            herdr.wait(name, "idle", 300_000)
 
         now = with_retry(lambda: fetch_pr(repo, pr))
         comments = with_retry(lambda: inline_comment_count(repo, pr, review["id"]))
@@ -350,11 +302,16 @@ def spawn(args: argparse.Namespace) -> int:
         raise
     finally:
         if not keep:
-            if workspace_id:
-                run(["herdr", "workspace", "close", workspace_id], check=False)
-            run(["git", "worktree", "remove", "--force", str(worktree)], repo_dir, check=False)
             state_file.unlink(missing_ok=True)
-            log(f"cleaned up {name}")
+            try:
+                herdr.close_workspace(workspace_id)
+            except herdr.HerdrError as exc:
+                # The review is posted and labelled, so this is not a failed run. The worktree
+                # stays too: the workspace that is still open runs in it.
+                log(f"WARNING {name} was not closed and blocks a re-spawn; worktree {worktree} kept: {exc}")
+            else:
+                run(["git", "worktree", "remove", "--force", str(worktree)], repo_dir, check=False)
+                log(f"cleaned up {name}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -375,6 +332,9 @@ def main(argv: list[str] | None = None) -> int:
     except SpawnError as exc:
         log(f"FATAL {exc}")
         return exc.code
+    except herdr.HerdrError as exc:
+        log(f"FATAL {exc}")
+        return EXIT_MISSING_TOOL if isinstance(exc, herdr.HerdrMissing) else 1
 
 
 if __name__ == "__main__":

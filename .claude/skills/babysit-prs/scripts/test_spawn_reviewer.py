@@ -1,14 +1,19 @@
 """Unit tests for spawn_reviewer.py. Run: python3 -m unittest test_spawn_reviewer (from this directory)."""
 
+import contextlib
+import io
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spawn_reviewer as sr  # ty: ignore[unresolved-import]
+from fake_herdr import FakeHerdr  # ty: ignore[unresolved-import]  # spawn_reviewer put its folder on sys.path
 
 
 def ws(*labels: str) -> list[dict[str, Any]]:
@@ -160,66 +165,84 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
-class StartRaceRetryTests(unittest.TestCase):
-    BUSY = 'herdr agent start failed (1): {"error":{"code":"agent_pane_busy","message":"not an available shell"}}'
+class SpawnTests(unittest.TestCase):
+    """The whole command against a fake herdr. git and gh are stubbed: `run` only records."""
 
-    NAME_GONE = (
-        'herdr agent start failed (1): {"error":{"code":"agent_name_not_found",'
-        '"message":"named agent rev84 no longer owns the target terminal"}}'
-    )
+    PR = {"state": "OPEN", "isDraft": False, "headRefName": "b", "headRefOid": "abc", "labels": []}
 
-    def test_only_start_race_errors_are_retryable(self) -> None:
-        self.assertTrue(sr.is_start_race(sr.SpawnError(self.BUSY)))
-        self.assertTrue(sr.is_start_race(sr.SpawnError(self.NAME_GONE)))
-        self.assertFalse(sr.is_start_race(sr.SpawnError("herdr agent start failed (1): unknown_agent")))
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve() / "repo"
+        self.repo.mkdir()
+        self.ran: list[list[str]] = []
 
-    def test_retries_busy_then_succeeds(self) -> None:
-        calls: list[int] = []
-        sleeps: list[float] = []
+    def run_stub(self, cmd: list[str], cwd: str | None = None, check: bool = True) -> str:
+        self.ran.append(cmd)
+        return "abc\n" if cmd[:2] == ["git", "rev-parse"] else ""
 
-        def start() -> str:
-            calls.append(1)
-            if len(calls) < 3:
-                raise sr.SpawnError(self.BUSY)
-            return "started"
+    def spawn(self) -> tuple[int, str]:
+        clean = review(1, f"{sr.REVIEW_HEADER}\n\n{sr.CLEAN_MARKER}.")
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"HERDR_ENV": "1"}),
+            mock.patch.object(sr.shutil, "which", return_value="/bin/x"),
+            mock.patch.object(sr, "run", self.run_stub),
+            mock.patch.object(sr, "fetch_pr", return_value=self.PR),
+            mock.patch.object(sr, "fetch_reviews", side_effect=[[], [clean]]),
+            mock.patch.object(sr, "inline_comment_count", return_value=0),
+            mock.patch.object(sr.herdr.time, "sleep"),
+            contextlib.redirect_stdout(out),
+        ):
+            code = sr.main(["7", "-R", "o/r", "--repo-dir", str(self.repo), "--config-dir", "/h/.claude-work"])
+        return code, out.getvalue()
 
-        self.assertEqual(sr.retry_start_race(start, attempts=5, delay=2.0, sleep=sleeps.append), "started")
-        self.assertEqual(sleeps, [2.0, 2.0])
+    def removed_worktree(self) -> bool:
+        return any(cmd[:3] == ["git", "worktree", "remove"] for cmd in self.ran)
 
-    def test_retries_agent_name_not_found_then_succeeds(self) -> None:
-        calls: list[int] = []
-        sleeps: list[float] = []
+    def test_reviews_through_the_start_race_then_labels_and_cleans_up(self) -> None:
+        with FakeHerdr(errors={"agent start": ["agent_pane_busy", "agent_name_not_found"]}) as fake:
+            code, out = self.spawn()
+            self.assertEqual(0, code, out)
+            self.assertIn("CLAUDE_CONFIG_DIR=/h/.claude-work", fake.named("workspace create")[0])
+            starts = fake.named("agent start")
+            self.assertEqual(3, len(starts))
+            self.assertEqual(
+                ["--model", "sonnet", "--effort", "high", "--permission-mode", "auto"],
+                starts[-1][starts[-1].index("--") + 1 :],
+            )
+            self.assertIn("Run /code-review on PR 7 (o/r).", fake.named("agent prompt")[0][3])
+            self.assertEqual([], fake.open_labels)
+        self.assertTrue(self.removed_worktree())
+        self.assertIn("ready-to-merge", next(cmd for cmd in self.ran if cmd[:3] == ["gh", "pr", "edit"]))
 
-        def start() -> str:
-            calls.append(1)
-            if len(calls) < 3:
-                raise sr.SpawnError(self.NAME_GONE)
-            return "started"
+    def test_a_blocked_startup_is_explained_and_everything_is_kept(self) -> None:
+        with FakeHerdr(errors={"agent start": ["agent_not_ready"]}) as fake:
+            code, out = self.spawn()
+            self.assertEqual(1, code)
+            self.assertEqual(["rev7"], fake.open_labels)
+        self.assertIn("folder-trust dialog", out)
+        self.assertFalse(self.removed_worktree())
 
-        self.assertEqual(sr.retry_start_race(start, attempts=5, delay=2.0, sleep=sleeps.append), "started")
-        self.assertEqual(sleeps, [2.0, 2.0])
+    def test_a_close_that_does_nothing_is_reported_and_keeps_the_worktree(self) -> None:
+        with FakeHerdr(close_is_noop=True):
+            code, out = self.spawn()
+        self.assertEqual(0, code)  # the review is posted and labelled
+        self.assertIn("WARNING rev7 was not closed", out)
+        self.assertNotIn("cleaned up", out)
+        self.assertFalse(self.removed_worktree())
 
-    def test_gives_up_when_it_stays_busy(self) -> None:
-        calls: list[int] = []
+    def test_a_reviewer_still_busy_after_its_review_does_not_stop_the_labels(self) -> None:
+        with FakeHerdr(errors={"agent wait": [None, "timeout"]}):
+            code, out = self.spawn()
+        self.assertEqual(0, code)
+        self.assertIn("labels set", out)
 
-        def start() -> None:
-            calls.append(1)
-            raise sr.SpawnError(self.BUSY)
-
-        with self.assertRaises(sr.SpawnError):
-            sr.retry_start_race(start, attempts=4, delay=0, sleep=lambda _: None)
-        self.assertEqual(len(calls), 4)
-
-    def test_other_errors_fail_at_once(self) -> None:
-        calls: list[int] = []
-
-        def start() -> None:
-            calls.append(1)
-            raise sr.SpawnError("herdr agent start failed (1): unknown_agent")
-
-        with self.assertRaises(sr.SpawnError):
-            sr.retry_start_race(start, attempts=4, delay=0, sleep=lambda _: None)
-        self.assertEqual(len(calls), 1)
+    def test_a_herdr_failure_exits_1(self) -> None:
+        with FakeHerdr(errors={"workspace list": ["server_unavailable"]}):
+            code, out = self.spawn()
+        self.assertEqual(1, code)
+        self.assertIn("FATAL herdr workspace list failed", out)
 
 
 class CodeReviewContractTests(unittest.TestCase):

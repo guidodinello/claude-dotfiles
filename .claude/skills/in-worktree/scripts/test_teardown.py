@@ -12,6 +12,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import teardown as td  # ty: ignore[unresolved-import]
+from fake_herdr import FakeHerdr  # ty: ignore[unresolved-import]
 
 MAIN = "/r/main"
 WT = "/r/main-wt-x"
@@ -274,6 +275,26 @@ class BusyAgentTests(unittest.TestCase):
             {"name": "deeper", "cwd": "/r/main-wt-x/sub", "foreground_cwd": WT + "/sub", "agent_status": "blocked"},
         ]
         self.assertEqual(["worker (working)", "deeper (blocked)"], td.busy_agents_in(agents, WT))
+
+
+class CloseWorkspaceTest(unittest.TestCase):
+    ACTIONS = [("close_workspace", "w1"), ("remove_worktree", WT)]
+    OPEN = [{"workspace_id": "w1", "label": "fix-1"}]
+
+    def test_closes_the_workspace_before_it_removes_the_worktree(self) -> None:
+        with FakeHerdr(workspaces=self.OPEN) as fake, mock.patch.object(td, "run", autospec=True) as run:
+            td.execute(self.ACTIONS, "/main")
+            self.assertEqual([], fake.open_labels)
+        run.assert_called_once()
+
+    def test_a_close_that_does_nothing_stops_before_the_worktree_goes(self) -> None:
+        with (
+            FakeHerdr(workspaces=self.OPEN, close_is_noop=True),
+            mock.patch.object(td, "run", autospec=True) as run,
+        ):
+            with self.assertRaisesRegex(td.TeardownError, "still listed after close; nothing else was changed"):
+                td.execute(self.ACTIONS, "/main")
+        run.assert_not_called()
 
 
 if __name__ == "__main__":

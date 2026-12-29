@@ -51,7 +51,6 @@ Exit codes
 """
 
 import argparse
-import json
 import os
 import re
 import shlex
@@ -60,7 +59,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import herdr  # noqa: E402
 
 EXIT_REFUSED = 2
 EXIT_MISSING_TOOL = 3
@@ -93,37 +94,9 @@ def run(cmd: list[str], cwd: str | None = None, check: bool = True) -> str:
     except FileNotFoundError as exc:
         raise SpawnError(f"{cmd[0]} is not installed", EXIT_MISSING_TOOL) from exc
     if check and proc.returncode != 0:
-        detail = (
-            proc.stderr.strip() or proc.stdout.strip()
-        )  # herdr reports errors as JSON on stdout
+        detail = proc.stderr.strip() or proc.stdout.strip()
         raise SpawnError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
     return proc.stdout
-
-
-def run_json(cmd: list[str], cwd: str | None = None) -> Any:
-    out = run(cmd, cwd)
-    try:
-        return json.loads(out)
-    except json.JSONDecodeError as exc:
-        raise SpawnError(f"{cmd[0]} returned invalid JSON: {out[:200]}") from exc
-
-
-def is_start_race(exc: SpawnError) -> bool:
-    """herdr rejects an agent start while the new pane is not settled yet (see spawn_reviewer.py)."""
-    text = str(exc)
-    return "agent_pane_busy" in text or "agent_name_not_found" in text
-
-
-def retry_start_race(
-    fn: Any, attempts: int = 8, delay: float = 2.0, sleep: Any = time.sleep
-) -> Any:
-    for attempt in range(attempts):
-        try:
-            return fn()
-        except SpawnError as exc:
-            if not is_start_race(exc) or attempt == attempts - 1:
-                raise
-            sleep(delay)
 
 
 def worktree_path(repo_dir: str, slug: str, root: str | None = None) -> Path:
@@ -209,17 +182,6 @@ def plan_gate_commands(slug: str) -> list[str]:
     ]
 
 
-def startup_error(exc: SpawnError) -> SpawnError:
-    """Explain the usual reason a fresh worker is blocked during startup."""
-    if "agent_not_ready" not in str(exc):
-        return exc
-    return SpawnError(
-        f"{exc}\nThe worker is blocked at startup, usually by Claude Code's folder-trust "
-        "dialog for a repo it has not seen. Trusting a repo is the user's call: ask them "
-        "to answer it in the worker's pane, then send the brief with herdr agent prompt."
-    )
-
-
 def teardown_command(worktree: Path, slug: str, with_label: bool) -> str:
     launcher = str(PY_LAUNCHER) if PY_LAUNCHER.exists() else "python3"
     cmd = f"{launcher} -I {TEARDOWN} {worktree}"
@@ -241,24 +203,6 @@ def review_command(repo_dir: str, config_dir: str) -> str:
         f"{launcher} -I {REVIEWER} <PR> --repo-dir {shlex.quote(repo_dir)} "
         f"--config-dir {shlex.quote(config_dir)}"
     )
-
-
-def start_command(slug: str, pane: str, model: str, mode: str) -> list[str]:
-    return [
-        "herdr",
-        "agent",
-        "start",
-        slug,
-        "--kind",
-        "claude",
-        "--pane",
-        pane,
-        "--",
-        "--model",
-        model,
-        "--permission-mode",
-        mode,
-    ]
 
 
 def main_checkout(cwd: str) -> str:
@@ -299,10 +243,7 @@ def spawn(args: argparse.Namespace) -> int:
 
     run(["git", "fetch", "-q", "--prune", "origin"], repo_dir)
     base = args.base or default_base(repo_dir)
-    labels = {
-        str(w.get("label", ""))
-        for w in run_json(["herdr", "workspace", "list"])["result"]["workspaces"]
-    }
+    labels = {str(w.get("label", "")) for w in herdr.workspaces()}
     local = set(
         run(
             ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"], repo_dir
@@ -362,32 +303,18 @@ def spawn(args: argparse.Namespace) -> int:
         elif not args.no_bootstrap:
             log("no setup script in this repo; skipped")
 
-        created = run_json(
-            [
-                "herdr",
-                "workspace",
-                "create",
-                "--cwd",
-                str(worktree),
-                "--label",
-                slug,
-                "--env",
-                f"CLAUDE_CONFIG_DIR={config_dir}",
-                "--no-focus",
-            ]
-        )["result"]
-        workspace_id = created["workspace"]["workspace_id"]
-        pane = created["root_pane"]["pane_id"]
+        workspace_id, pane = herdr.open_workspace(slug, str(worktree), config_dir)
         log(f"workspace {slug} ({workspace_id})")
-        try:
-            retry_start_race(
-                lambda: run(start_command(slug, pane, args.model, args.permission_mode))
-            )
-        except SpawnError as exc:
-            raise startup_error(exc) from exc
-        run(["herdr", "agent", "wait", slug, "--until", "idle", "--timeout", "60000"])
         gotchas = find_gotchas(worktree, repo_dir)
-        run(["herdr", "agent", "prompt", slug, with_gotchas(brief, gotchas)])
+        claude_args = ["--model", args.model, "--permission-mode", args.permission_mode]
+        try:
+            herdr.start_claude(slug, pane, claude_args, with_gotchas(brief, gotchas))
+        except herdr.HerdrError as exc:
+            if exc.code != herdr.NOT_READY:
+                raise
+            raise SpawnError(
+                f"{exc} Then send the brief with herdr agent prompt {slug}."
+            ) from exc
         log(
             f"agent {slug} started ({args.model}, {args.permission_mode}) and briefed from {brief_path}"
             + (f" plus {gotchas}" if gotchas else "")
@@ -460,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
     except SpawnError as exc:
         log(f"FATAL {exc}")
         return exc.code
+    except herdr.HerdrError as exc:
+        log(f"FATAL {exc}")
+        return EXIT_MISSING_TOOL if isinstance(exc, herdr.HerdrMissing) else 1
 
 
 if __name__ == "__main__":

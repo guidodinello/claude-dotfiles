@@ -148,7 +148,9 @@ What you must act on:
 
 - Labels are touched only after the review is posted, never before; do not
   swap them yourself while it runs.
-- Exit `0`: done, workspace and worktree already removed.
+- Exit `0`: done, workspace and worktree already removed. Unless the output has
+  `WARNING rev<PR> was not closed`: then both are still there, and the workspace
+  counts toward the limit and blocks a re-spawn. Close it as for `124`.
 - Exit `2`: refused (not in herdr, PR not open or a draft, 3 already running, or
   a `rev<PR>` workspace exists). Nothing was started.
 - Exit `124` (no review in `--timeout`) or `1` (any other failure, including

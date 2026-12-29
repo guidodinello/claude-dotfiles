@@ -69,6 +69,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import herdr  # noqa: E402
+
 EXIT_REFUSED = 2
 EXIT_MISSING_TOOL = 3
 
@@ -222,17 +225,9 @@ def run(cmd: list[str], cwd: str | None = None, check: bool = True) -> str:
     except FileNotFoundError as exc:
         raise TeardownError(f"{cmd[0]} is not installed", EXIT_MISSING_TOOL) from exc
     if check and proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip()  # herdr reports errors as JSON on stdout
+        detail = proc.stderr.strip() or proc.stdout.strip()
         raise TeardownError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
     return proc.stdout
-
-
-def list_workspaces() -> list[dict[str, Any]]:
-    out = run(["herdr", "workspace", "list"])
-    try:
-        return json.loads(out)["result"]["workspaces"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise TeardownError(f"unexpected `herdr workspace list` output: {out[:200]}") from exc
 
 
 BUSY = ("working", "blocked")
@@ -249,13 +244,7 @@ def busy_agents_in(agents: list[dict[str, Any]], target: str) -> list[str]:
 
 
 def list_agents() -> list[dict[str, Any]]:
-    if shutil.which("herdr") is None:
-        return []
-    out = run(["herdr", "agent", "list"])
-    try:
-        return json.loads(out)["result"]["agents"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise TeardownError(f"unexpected `herdr agent list` output: {out[:200]}") from exc
+    return [] if shutil.which("herdr") is None else herdr.agents()
 
 
 def gather(args: argparse.Namespace) -> dict[str, Any]:
@@ -284,7 +273,7 @@ def gather(args: argparse.Namespace) -> dict[str, Any]:
                 raise TeardownError(f"unexpected `gh pr list` output: {out[:200]}") from exc
         elif entry["head"]:
             head_reachable = bool(run(["git", "branch", "-a", "--contains", entry["head"]], cwd=target).strip())
-    workspaces = list_workspaces() if args.label else []
+    workspaces = herdr.workspaces() if args.label else []
     repo_hook = find_repo_hook(str(Path(worktrees[0]["path"])), target) if entry else None
     return {
         "target": target,
@@ -328,11 +317,10 @@ def execute(actions: list[tuple[str, ...]], main_dir: str) -> None:
     for action in actions:
         kind = action[0]
         if kind == "close_workspace":
-            run(["herdr", "workspace", "close", action[1]])
-            if any(w["workspace_id"] == action[1] for w in list_workspaces()):  # close was a silent no-op before
-                raise TeardownError(
-                    f"herdr workspace {action[1]} is still listed after close; nothing else was changed"
-                )
+            try:
+                herdr.close_workspace(action[1])
+            except herdr.HerdrError as exc:
+                raise TeardownError(f"{exc}; nothing else was changed") from exc
             log(f"closed herdr workspace {action[1]}")
         elif kind == "repo_teardown_hook":
             run_repo_hook(action[1], action[2])
@@ -375,6 +363,9 @@ def main(argv: list[str] | None = None) -> int:
     except TeardownError as exc:
         log(f"{'REFUSED' if exc.code == EXIT_REFUSED else 'FATAL'} {exc}")
         return exc.code
+    except herdr.HerdrError as exc:
+        log(f"FATAL {exc}")
+        return EXIT_MISSING_TOOL if isinstance(exc, herdr.HerdrMissing) else 1
 
 
 if __name__ == "__main__":
