@@ -44,6 +44,7 @@ import aa_frontier  # noqa: E402
 
 DECISIONS_FILE = aa_frontier.SKILL_DIR / "references" / "decisions.json"
 DEFAULT_PROFILES = (".claude", ".claude-work")  # under the home dir
+FIRST_BASELINE_DIRS = ["~/.claude/projects"]  # what a baseline without `projects_dirs` read
 CACHE_WRITE_5M, CACHE_WRITE_1H = 1.25, 2.0
 FINDINGS_RE = re.compile(r"Found (\d+) blocking issue\(s\) and (\d+) non-blocking")
 CLEAN_REVIEW = "No issues found. Checked for bugs and CLAUDE.md compliance."
@@ -257,6 +258,12 @@ def projects(args: argparse.Namespace) -> list[Path]:
     return found
 
 
+def tilde(dirs: list[Path]) -> list[str]:
+    """The dirs as text, with ~ for the home dir: decisions.json is public."""
+    home = Path.home()
+    return [f"~/{d.relative_to(home)}" if d.is_relative_to(home) else str(d) for d in dirs]
+
+
 def parse_date(value: str | None, default: dt.date) -> dt.date:
     return dt.date.fromisoformat(value) if value else default
 
@@ -289,7 +296,9 @@ def cmd_record(args: argparse.Namespace) -> int:
     if old is None or new is None:
         raise SystemExit("both variants must be in the snapshot")
     today = dt.date.today()
-    baseline = collect(args.kind, parse_date(args.since, today - dt.timedelta(days=30)), today, projects(args), prices, require=args.from_variant)
+    dirs = projects(args)
+    baseline = collect(args.kind, parse_date(args.since, today - dt.timedelta(days=30)), today, dirs, prices, require=args.from_variant)
+    baseline["projects_dirs"] = tilde(dirs)
     decision = {
         "id": args.id,
         "date": today.isoformat(),
@@ -320,9 +329,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     decision = next((d for d in decisions if d["id"] == args.id), None)
     if decision is None:
         raise SystemExit(f"no decision {args.id} in {DECISIONS_FILE}")
+    dirs = projects(args)
     # The change goes live at merge and sync, not at the decision date, so "after" counts only
     # sessions that actually ran the new variant.
-    after = collect(decision["kind"], dt.date.fromisoformat(decision["date"]), dt.date.today(), projects(args), prices, require=decision["to"])
+    after = collect(decision["kind"], dt.date.fromisoformat(decision["date"]), dt.date.today(), dirs, prices, require=decision["to"])
+    after["projects_dirs"] = tilde(dirs)
     before, expected = decision["baseline"], decision["expected"]
     b, a = before["cost_per_session"]["median"], after["cost_per_session"]["median"]
     observed = round(a / b, 2) if a is not None and b else None
@@ -338,6 +349,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"Cost mix after: {after['cost_share']}")
     if after["unpriced_models"]:
         print(f"Not priced, left out of the cost: {after['unpriced_models']}")
+    baseline_dirs = before.get("projects_dirs", FIRST_BASELINE_DIRS)
+    if set(baseline_dirs) != set(after["projects_dirs"]):
+        flags = " ".join(f"--projects-dir {d}" for d in baseline_dirs)
+        print(f"\nNot like for like: the baseline read {', '.join(baseline_dirs)}, this check read {', '.join(after['projects_dirs'])}. To compare the same profiles: model_retro.py {flags} check --id {decision['id']}")
     if after["sessions"] < 10:
         print(f"\nOnly {after['sessions']} sessions since the change: too few to judge, check again later.")
     print_open_verifications(decision)

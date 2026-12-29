@@ -206,6 +206,29 @@ class ProjectsDirsTest(unittest.TestCase):
         given = self.add_profile(self.root / "given")
         self.assert_fails_naming(self.root / "typo", given, self.root / "typo")
 
+    def check(self, baseline_dirs):
+        """Runs `check` on a decision whose baseline read `baseline_dirs` (None: not recorded)."""
+        baseline = {"sessions": 1, "cost_per_session": {"median": 1.0}, "findings_per_review_median": None}
+        if baseline_dirs:
+            baseline["projects_dirs"] = baseline_dirs
+        decision = {"id": "d", "change": "c", "kind": "code-review", "date": "2026-11-01", "from": "a@b", "to": "claude-sonnet-5-5@medium", "baseline": baseline, "checks": [], "expected": {"aa_cost_ratio": 1, "index_version": "4", "index_from": 1, "index_to": 2}}
+        decisions = self.root / "decisions.json"
+        decisions.write_text(json.dumps([decision]))
+        out = io.StringIO()
+        with mock.patch.object(model_retro, "DECISIONS_FILE", decisions), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            model_retro.main(["--snapshot", str(self.snapshot), "check", "--id", "d", "--save"])
+        return out.getvalue(), json.loads(decisions.read_text())[0]["checks"][0]["after"]
+
+    def test_check_warns_when_the_baseline_read_other_profiles(self):
+        self.add_profile(self.home / ".claude")
+        self.add_profile(self.home / ".claude-work")
+        both = ["~/.claude/projects", "~/.claude-work/projects"]
+        out, saved = self.check(None)  # recorded before the dirs were: it read ~/.claude only
+        self.assertIn("Not like for like", out)
+        self.assertIn("--projects-dir ~/.claude/projects", out)
+        self.assertEqual(saved["projects_dirs"], both)
+        self.assertNotIn("Not like for like", self.check(both)[0])
+
     def test_no_directory_at_all_is_an_error_naming_the_paths_tried(self):
         self.assert_fails_naming(self.home / ".claude" / "projects")
         self.assert_fails_naming(self.home / ".claude-work" / "projects")
