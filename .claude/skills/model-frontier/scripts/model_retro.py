@@ -32,6 +32,7 @@ Usage:
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import statistics
 import sys
@@ -42,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aa_frontier  # noqa: E402
 
 DECISIONS_FILE = aa_frontier.SKILL_DIR / "references" / "decisions.json"
-DEFAULT_PROJECTS = [Path.home() / ".claude" / "projects"]
+DEFAULT_PROFILES = (".claude", ".claude-work")  # under the home dir
 CACHE_WRITE_5M, CACHE_WRITE_1H = 1.25, 2.0
 FINDINGS_RE = re.compile(r"Found (\d+) blocking issue\(s\) and (\d+) non-blocking")
 CLEAN_REVIEW = "No issues found. Checked for bugs and CLAUDE.md compliance."
@@ -236,7 +237,24 @@ def load_prices(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, dic
 
 
 def projects(args: argparse.Namespace) -> list[Path]:
-    return [Path(p).expanduser() for p in args.projects_dir] if args.projects_dir else DEFAULT_PROJECTS
+    """The projects dirs to read, each once, named on stderr so a profile left out is visible.
+
+    A set `$CLAUDE_CONFIG_DIR` adds to the default profiles, it does not replace them: a retro
+    of one profile would drop the others' sessions. Only a default profile may be missing.
+    """
+    defaults = [] if args.projects_dir else [Path.home() / name / "projects" for name in DEFAULT_PROFILES]
+    named = [Path(p).expanduser() for p in args.projects_dir or []]
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config_dir and not args.projects_dir:
+        named.append(Path(config_dir).expanduser() / "projects")
+    missing = [str(p) for p in named if p not in defaults and not p.is_dir()]
+    if missing:
+        raise SystemExit(f"no such projects dir: {', '.join(missing)}")
+    found = list({p.resolve(): p for p in [*defaults, *named] if p.is_dir()}.values())
+    if not found:
+        raise SystemExit(f"no projects dir found, tried: {', '.join(map(str, defaults))}")
+    print("reading sessions from:", *found, sep="\n  ", file=sys.stderr)
+    return found
 
 
 def parse_date(value: str | None, default: dt.date) -> dt.date:
@@ -355,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", default=str(aa_frontier.DEFAULT_DATA_DIR))
     parser.add_argument("--snapshot", help="AA snapshot for prices (default: newest)")
-    parser.add_argument("--projects-dir", action="append", help="Claude Code projects dir, repeatable (default: ~/.claude/projects)")
+    parser.add_argument("--projects-dir", action="append", help="Claude Code projects dir, repeatable (default: the one in ~/.claude, ~/.claude-work and $CLAUDE_CONFIG_DIR)")
     sub = parser.add_subparsers(dest="cmd", required=True)
     measure = sub.add_parser("measure", help="cost profile of one session kind in a window")
     measure.add_argument("--kind", required=True)
