@@ -37,13 +37,14 @@ a further one is refused.
 Run it with run_in_background; it prints one `HH:MM:SS text` line per step.
 
 Exit codes
-  0    review posted, labels reconciled
+  0    review posted, labels reconciled. With a `WARNING rev<N> was not closed` line, the
+       workspace and worktree are still there
   2    refused: not in herdr, PR not open or a draft, workspace limit, or rev<N> exists
   3    gh, git, herdr or watch.py missing
   124  no review within --timeout; labels untouched, workspace and worktree kept
   1    any other failure, including the PR being merged or closed mid-review (a step's
        stderr is printed); labels untouched, workspace and worktree kept
-After 124 or 1 the `rev<N>` workspace is still open and blocks a re-spawn: read it with
+After 124, 1 or that WARNING the `rev<N>` workspace is still open and blocks a re-spawn: read it with
 `herdr agent read rev<N>`, then `herdr workspace close <id>`. A leftover worktree is
 removed automatically by the next run.
 """
