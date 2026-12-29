@@ -236,6 +236,49 @@ class TwiceTest(VaultCase):
                 self.assertIn("HH:MM", self.refused("clock", "in", value))
 
 
+class SuggestInTest(VaultCase):
+    @staticmethod
+    def on(stamp, event="Display is turned on"):
+        return f"{stamp} -0300 Notification        \t{event}      \t          "
+
+    def suggest(self, *lines, **kwargs):
+        with mock.patch.object(dn, "power_log", return_value="\n".join(lines)):
+            return self.ok("suggest-in", **kwargs)
+
+    def test_first_screen_on_of_today_is_suggested(self):
+        before = self.snapshot()
+        out = self.suggest(
+            self.on("2026-03-09 08:00:00"),
+            self.on("2026-03-10 07:00:00", "Display is turned off"),
+            self.on("2026-03-10 08:50:04"),
+            self.on("2026-03-10 09:10:00"),
+        )
+        self.assertEqual(out, "first screen on: 08:50\n")
+        self.assertEqual(self.snapshot(), before, "a suggestion changed the vault")
+
+    def test_screen_on_after_midnight_belongs_to_the_day_before(self):
+        out = self.suggest(self.on("2026-03-10 00:20:00"), self.on("2026-03-10 08:50:00"))
+        self.assertEqual(out, "first screen on: 08:50\n")
+
+    def test_nothing_is_suggested_without_a_time_for_today(self):
+        for lines in ((), (self.on("2026-03-09 08:00:00"),), (self.on("2026-03-10 09:31:00"),)):
+            with self.subTest(lines=lines):
+                self.assertIn("no suggestion", self.suggest(*lines))
+
+    def test_nothing_is_suggested_once_the_day_has_a_clock_time(self):
+        self.write_note()
+        self.assertIn("already has", self.suggest(self.on("2026-03-10 08:50:00")))
+
+    def test_a_power_log_that_cannot_be_read_gives_no_suggestion(self):
+        errors = (FileNotFoundError(), subprocess.TimeoutExpired("pmset", 30))
+        for error in errors:
+            with (
+                self.subTest(error=error),
+                mock.patch.object(dn.subprocess, "run", side_effect=error),
+            ):
+                self.assertIn("no suggestion", self.ok("suggest-in"))
+
+
 class CreationTest(VaultCase):
     def test_clock_creates_the_note_from_the_template(self):
         out = self.ok("clock", "in")

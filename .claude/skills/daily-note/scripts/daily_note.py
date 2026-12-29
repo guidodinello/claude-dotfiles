@@ -15,6 +15,7 @@ window is tiny), and text still unsaved in Obsidian's editor is invisible here.
 
 Usage:
     daily_note.py clock in|out [HH:MM] [--date D] [--dry-run]
+    daily_note.py suggest-in                      # read only, macOS power log
     daily_note.py add [--date D] [--dry-run]      # JSON on stdin
         {"Done": ["a line"], "Doing": [["parent", "\\t- sub-item"]]}
     daily_note.py start [--dry-run]
@@ -27,6 +28,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -41,6 +43,9 @@ ADD_SECTIONS = ("Done", "Doing", "Blocked", "Links")
 WORK_SECTIONS = ("Done", "Doing", "Blocked")
 CARRY_SECTIONS = ("Doing", "Blocked")
 LOOKBACK_DAYS = 366
+# Screen use before this hour is taken for the end of the previous day.
+DAY_STARTS_AT = 5
+SCREEN_ON = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):\d{2} .*\bDisplay is turned on\b")
 
 HEADING = re.compile(r" {0,3}#{1,2}(?:\s|$)")
 ANY_HEADING = re.compile(r"\s*#{1,6}(?:\s|$)")
@@ -565,6 +570,38 @@ def cmd_clock(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
         print(f"warning: no `in` recorded on {day}")
 
 
+def power_log() -> str:
+    """The macOS power log, or nothing where it cannot be read."""
+    try:
+        done = subprocess.run(
+            ["/usr/bin/pmset", "-g", "log"], capture_output=True, timeout=30, check=True
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.decode(errors="replace")
+
+
+def first_screen_on(log: str, now: datetime) -> tuple[int, int] | None:
+    """The first time today the screen came on, from DAY_STARTS_AT up to now."""
+    matches = (SCREEN_ON.match(line) for line in log.splitlines())
+    times = [(int(m[2]), int(m[3])) for m in matches if m and m[1] == now.date().isoformat()]
+    return min((t for t in times if (DAY_STARTS_AT, 0) <= t <= (now.hour, now.minute)), default=None)
+
+
+def cmd_suggest_in(args: argparse.Namespace, vault: Vault, now: datetime) -> None:
+    path, original = read_note(vault, now.date())
+    if original is not None:
+        body = section(parse(original, path)[0], CLOCK_SECTION, path)[1]
+        if clock_entries([line.text for line in body if not line.fenced]):
+            print("no suggestion: today already has a clock time")
+            return
+    found = first_screen_on(power_log(), now)
+    if found is None:
+        print("no suggestion: no screen-on time found for today")
+        return
+    print(f"first screen on: {found[0]:02}:{found[1]:02}")
+
+
 def clean_line(value: object, label: str) -> tuple[str, str]:
     """Split into indent and text, both safe to insert. Errors never repeat the value."""
     if not isinstance(value, str):
@@ -782,6 +819,9 @@ def build_parser() -> argparse.ArgumentParser:
     clock.add_argument("kind", choices=("in", "out"))
     clock.add_argument("time", nargs="?", help="HH:MM, default now")
     clock.set_defaults(run=cmd_clock)
+
+    suggest = commands.add_parser("suggest-in", help="print when the screen first came on today")
+    suggest.set_defaults(run=cmd_suggest_in)
 
     add = commands.add_parser("add", help="add lines given as JSON on stdin")
     add.set_defaults(run=cmd_add)
