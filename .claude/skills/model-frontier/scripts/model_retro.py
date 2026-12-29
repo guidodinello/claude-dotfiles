@@ -32,6 +32,7 @@ Usage:
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import statistics
 import sys
@@ -42,7 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aa_frontier  # noqa: E402
 
 DECISIONS_FILE = aa_frontier.SKILL_DIR / "references" / "decisions.json"
-DEFAULT_PROJECTS = [Path.home() / ".claude" / "projects"]
+DEFAULT_PROFILES = (".claude", ".claude-work")  # under the home dir
+FIRST_BASELINE_DIRS = ["~/.claude/projects"]  # what a baseline without `projects_dirs` read
 CACHE_WRITE_5M, CACHE_WRITE_1H = 1.25, 2.0
 FINDINGS_RE = re.compile(r"Found (\d+) blocking issue\(s\) and (\d+) non-blocking")
 CLEAN_REVIEW = "No issues found. Checked for bugs and CLAUDE.md compliance."
@@ -236,7 +238,30 @@ def load_prices(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, dic
 
 
 def projects(args: argparse.Namespace) -> list[Path]:
-    return [Path(p).expanduser() for p in args.projects_dir] if args.projects_dir else DEFAULT_PROJECTS
+    """The projects dirs to read, each once, named on stderr so a profile left out is visible.
+
+    A set `$CLAUDE_CONFIG_DIR` adds to the default profiles, it does not replace them: a retro
+    of one profile would drop the others' sessions. Only a default profile may be missing.
+    """
+    defaults = [] if args.projects_dir else [Path.home() / name / "projects" for name in DEFAULT_PROFILES]
+    named = [Path(p).expanduser() for p in args.projects_dir or []]
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config_dir and not args.projects_dir:
+        named.append(Path(config_dir).expanduser() / "projects")
+    missing = [str(p) for p in named if p not in defaults and not p.is_dir()]
+    if missing:
+        raise SystemExit(f"no such projects dir: {', '.join(missing)}")
+    found = list({p.resolve(): p for p in [*defaults, *named] if p.is_dir()}.values())
+    if not found:
+        raise SystemExit(f"no projects dir found, tried: {', '.join(map(str, defaults))}")
+    print("reading sessions from:", *found, sep="\n  ", file=sys.stderr)
+    return found
+
+
+def tilde(dirs: list[Path]) -> list[str]:
+    """The dirs as text, with ~ for the home dir: decisions.json is public."""
+    home = Path.home()
+    return [f"~/{d.relative_to(home)}" if d.is_relative_to(home) else str(d) for d in dirs]
 
 
 def parse_date(value: str | None, default: dt.date) -> dt.date:
@@ -271,7 +296,9 @@ def cmd_record(args: argparse.Namespace) -> int:
     if old is None or new is None:
         raise SystemExit("both variants must be in the snapshot")
     today = dt.date.today()
-    baseline = collect(args.kind, parse_date(args.since, today - dt.timedelta(days=30)), today, projects(args), prices, require=args.from_variant)
+    dirs = projects(args)
+    baseline = collect(args.kind, parse_date(args.since, today - dt.timedelta(days=30)), today, dirs, prices, require=args.from_variant)
+    baseline["projects_dirs"] = tilde(dirs)
     decision = {
         "id": args.id,
         "date": today.isoformat(),
@@ -302,9 +329,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     decision = next((d for d in decisions if d["id"] == args.id), None)
     if decision is None:
         raise SystemExit(f"no decision {args.id} in {DECISIONS_FILE}")
+    dirs = projects(args)
     # The change goes live at merge and sync, not at the decision date, so "after" counts only
     # sessions that actually ran the new variant.
-    after = collect(decision["kind"], dt.date.fromisoformat(decision["date"]), dt.date.today(), projects(args), prices, require=decision["to"])
+    after = collect(decision["kind"], dt.date.fromisoformat(decision["date"]), dt.date.today(), dirs, prices, require=decision["to"])
+    after["projects_dirs"] = tilde(dirs)
     before, expected = decision["baseline"], decision["expected"]
     b, a = before["cost_per_session"]["median"], after["cost_per_session"]["median"]
     observed = round(a / b, 2) if a is not None and b else None
@@ -320,6 +349,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"Cost mix after: {after['cost_share']}")
     if after["unpriced_models"]:
         print(f"Not priced, left out of the cost: {after['unpriced_models']}")
+    baseline_dirs = before.get("projects_dirs", FIRST_BASELINE_DIRS)
+    if set(baseline_dirs) != set(after["projects_dirs"]):
+        flags = " ".join(f"--projects-dir {d}" for d in baseline_dirs)
+        print(f"\nNot like for like: the baseline read {', '.join(baseline_dirs)}, this check read {', '.join(after['projects_dirs'])}. To compare the same profiles: model_retro.py {flags} check --id {decision['id']}")
     if after["sessions"] < 10:
         print(f"\nOnly {after['sessions']} sessions since the change: too few to judge, check again later.")
     print_open_verifications(decision)
@@ -355,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", default=str(aa_frontier.DEFAULT_DATA_DIR))
     parser.add_argument("--snapshot", help="AA snapshot for prices (default: newest)")
-    parser.add_argument("--projects-dir", action="append", help="Claude Code projects dir, repeatable (default: ~/.claude/projects)")
+    parser.add_argument("--projects-dir", action="append", help="Claude Code projects dir, repeatable (default: the one in ~/.claude, ~/.claude-work and $CLAUDE_CONFIG_DIR)")
     sub = parser.add_subparsers(dest="cmd", required=True)
     measure = sub.add_parser("measure", help="cost profile of one session kind in a window")
     measure.add_argument("--kind", required=True)

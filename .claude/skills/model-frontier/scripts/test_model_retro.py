@@ -2,6 +2,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -117,6 +118,120 @@ class RetroTest(unittest.TestCase):
 
     def test_unknown_model_is_reported_not_priced(self):
         self.assertIsNone(model_retro.turn_cost({"model": "gpt-x", "usage": {"output_tokens": 5}}, PRICES))
+
+
+class ProjectsDirsTest(unittest.TestCase):
+    """Which `projects` dirs a run reads. HOME is a temp dir, so the real profiles are never read."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.snapshot = self.root / "snapshot.json"
+        self.snapshot.write_text(json.dumps({"models": [{"release": "claude-sonnet-5-5", "price_1m_input": 2.0, "price_1m_output": 10.0, "price_1m_cache_hit": 0.1}]}))
+
+    def add_profile(self, config_dir):
+        """A config dir with one code-review session. Returns its `projects` dir."""
+        projects = config_dir / "projects"
+        (projects / "proj").mkdir(parents=True)
+        (projects / "proj" / "s.jsonl").write_text(user_line("<command-name>/code-review</command-name> 1") + "\n" + turn_line("m1", "claude-sonnet-5-5", "medium", 1_000_000) + "\n")
+        return projects
+
+    def measure(self, *projects_dirs):
+        """Runs `measure`; returns the sessions it counted and what it wrote to stderr."""
+        flags = [arg for path in projects_dirs for arg in ("--projects-dir", str(path))]
+        self.out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(err):
+            model_retro.main(["--snapshot", str(self.snapshot), *flags, "measure", "--kind", "code-review", "--since", "2026-11-01", "--until", "2026-11-30"])
+        return json.loads(self.out.getvalue())["sessions"], err.getvalue()
+
+    def assert_fails_naming(self, missing, *projects_dirs):
+        with self.assertRaises(SystemExit) as caught:
+            self.measure(*projects_dirs)
+        self.assertIn(str(missing), str(caught.exception))
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_reads_both_default_profiles_and_names_them_on_stderr(self):
+        personal, work = self.add_profile(self.home / ".claude"), self.add_profile(self.home / ".claude-work")
+        sessions, err = self.measure()
+        self.assertEqual(sessions, 2)
+        self.assertIn(f"{personal}\n", err)
+        self.assertIn(f"{work}\n", err)
+
+    def test_a_missing_default_profile_is_skipped(self):
+        self.add_profile(self.home / ".claude-work")
+        sessions, err = self.measure()
+        self.assertEqual(sessions, 1)
+        self.assertNotIn(str(self.home / ".claude" / "projects"), err)
+
+    def test_config_dir_set_to_one_default_profile_still_reads_the_other(self):
+        self.add_profile(self.home / ".claude")
+        self.add_profile(self.home / ".claude-work")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home / ".claude-work")
+        self.assertEqual(self.measure()[0], 2)
+
+    def test_config_dir_set_to_a_third_dir_is_read_too(self):
+        self.add_profile(self.home / ".claude")
+        self.add_profile(self.home / ".claude-work")
+        third = self.add_profile(self.root / "third")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "third")
+        sessions, err = self.measure()
+        self.assertEqual(sessions, 3)
+        self.assertIn(f"{third}\n", err)
+
+    def test_missing_third_config_dir_is_an_error_naming_it(self):
+        self.add_profile(self.home / ".claude")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "third")
+        self.assert_fails_naming(self.root / "third" / "projects")
+
+    def test_symlinked_profile_is_counted_once(self):
+        self.add_profile(self.home / ".claude-work")
+        (self.home / ".claude").symlink_to(self.home / ".claude-work")
+        self.assertEqual(self.measure()[0], 1)
+
+    def test_projects_dir_flag_overrides_every_default(self):
+        self.add_profile(self.home / ".claude")
+        self.add_profile(self.home / ".claude-work")
+        self.add_profile(self.root / "third")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.root / "third")
+        self.assertEqual(self.measure(self.add_profile(self.root / "given"))[0], 1)
+
+    def test_missing_projects_dir_flag_is_an_error_even_when_another_exists(self):
+        given = self.add_profile(self.root / "given")
+        self.assert_fails_naming(self.root / "typo", given, self.root / "typo")
+
+    def check(self, baseline_dirs):
+        """Runs `check` on a decision whose baseline read `baseline_dirs` (None: not recorded)."""
+        baseline = {"sessions": 1, "cost_per_session": {"median": 1.0}, "findings_per_review_median": None}
+        if baseline_dirs:
+            baseline["projects_dirs"] = baseline_dirs
+        decision = {"id": "d", "change": "c", "kind": "code-review", "date": "2026-11-01", "from": "a@b", "to": "claude-sonnet-5-5@medium", "baseline": baseline, "checks": [], "expected": {"aa_cost_ratio": 1, "index_version": "4", "index_from": 1, "index_to": 2}}
+        decisions = self.root / "decisions.json"
+        decisions.write_text(json.dumps([decision]))
+        out = io.StringIO()
+        with mock.patch.object(model_retro, "DECISIONS_FILE", decisions), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            model_retro.main(["--snapshot", str(self.snapshot), "check", "--id", "d", "--save"])
+        return out.getvalue(), json.loads(decisions.read_text())[0]["checks"][0]["after"]
+
+    def test_check_warns_when_the_baseline_read_other_profiles(self):
+        self.add_profile(self.home / ".claude")
+        self.add_profile(self.home / ".claude-work")
+        both = ["~/.claude/projects", "~/.claude-work/projects"]
+        out, saved = self.check(None)  # recorded before the dirs were: it read ~/.claude only
+        self.assertIn("Not like for like", out)
+        self.assertIn("--projects-dir ~/.claude/projects", out)
+        self.assertEqual(saved["projects_dirs"], both)
+        self.assertNotIn("Not like for like", self.check(both)[0])
+
+    def test_no_directory_at_all_is_an_error_naming_the_paths_tried(self):
+        self.assert_fails_naming(self.home / ".claude" / "projects")
+        self.assert_fails_naming(self.home / ".claude-work" / "projects")
 
 
 if __name__ == "__main__":
