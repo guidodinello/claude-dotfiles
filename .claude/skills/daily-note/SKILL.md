@@ -14,7 +14,7 @@ Load when the user wants something written into their Obsidian daily note, from 
 ## Hard Rules
 
 - Write the note only through `daily_note.py`. Never edit it with another tool.
-- Show the lines and wait for an OK before saving. The only exception is `clock`.
+- Show the lines and wait for an OK before saving. The only exception is `clock` with the time the user gave or accepted, or the current time.
 - Credit is exact: "reviewed X's PR", "X proposed, I built". Never present someone else's idea or work as the user's.
 - The vault is pushed to a remote. Never quote Slack or ClickUp message text.
 - If a line may contain patient data, keep only the ticket ID and a neutral label. That includes lines the user dictates: ask before writing.
@@ -26,14 +26,15 @@ Load when the user wants something written into their Obsidian daily note, from 
 
 | User says | Do |
 |---|---|
-| "daily in" / "daily out" (optional time) | `clock in` or `clock out [HH:MM]` right away, report the result |
+| "daily in HH:MM", "daily out" (optional time) | `clock in HH:MM` or `clock out [HH:MM]` right away, report the result |
+| "daily in" with no time | Clock in, below |
 | "fill my daily" (optional day) | Fill from recap, below |
 | "note this: <link> <why>" | Show the one line, then `add` it to `Links` |
 | "start my day" | Carry over, below |
 
 ## Execution Steps
 
-Commands: `~/.claude/scripts/py -I ~/.claude/skills/daily-note/scripts/daily_note.py <command>`, where `<command>` is `clock`, `add`, `start` or `show`. All but `start` take `--date YYYY-MM-DD`; all but `show` take `--dry-run`.
+Commands: `~/.claude/scripts/py -I ~/.claude/skills/daily-note/scripts/daily_note.py <command>`, where `<command>` is `clock`, `suggest-in`, `add`, `start` or `show`. `clock`, `add` and `show` take `--date YYYY-MM-DD`; `clock`, `add` and `start` take `--dry-run`.
 
 `add` reads JSON with the keys `Done`, `Doing`, `Blocked`, `Links`. An entry is a line, or a list: a line, then its sub-items with their indent. Pass it in a quoted heredoc:
 
@@ -44,6 +45,14 @@ Commands: `~/.claude/scripts/py -I ~/.claude/skills/daily-note/scripts/daily_not
  "Links": ["https://example.com/adr why it matters #performance-review"]}
 EOF
 ```
+
+Clock in:
+
+1. Run `suggest-in`. It prints when the Mac's screen first came on today, or why it has no suggestion.
+2. No suggestion, a failure, or a time within 5 minutes of now: run `clock in`.
+3. Otherwise ask once: "Your screen first came on at 09:50. Use that, or now?" Then run `clock in HH:MM` with the suggested or corrected time, or `clock in` for now. Screen on is not proof of work, so never log it without the answer.
+
+Never suggest an end time from the screen.
 
 Fill from recap:
 
