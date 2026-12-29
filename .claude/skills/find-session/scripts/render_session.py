@@ -41,6 +41,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -181,8 +182,8 @@ def write_parts(lines: Iterator[str], out: Path, tag: str, limit: int) -> tuple[
 
 
 def path_slug(path: str) -> str:
-    """Claude Code's project dir name for a path: separators and dots become dashes."""
-    return str(Path(path).expanduser().resolve()).replace("/", "-").replace(".", "-")
+    """Claude Code's project dir name for a path: every non-alphanumeric character becomes a dash."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(Path(path).expanduser().resolve()))
 
 
 def matched_prefix(name: str, prefixes: list[str]) -> str | None:
