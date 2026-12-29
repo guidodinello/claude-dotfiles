@@ -131,6 +131,8 @@ class RenderTest(unittest.TestCase):
 
     def test_path_slug_matches_claude_project_dir_names(self):
         self.assertEqual(rs.path_slug("/a/b.c/d"), "-a-b-c-d")
+        # Seen on a real session: every character that is not a letter or digit becomes "-".
+        self.assertEqual(rs.path_slug("/a/odd_dir a+b"), "-a-odd-dir-a-b")
         self.assertEqual(rs.path_slug("~/orca"), rs.path_slug(str(Path.home() / "orca")))
 
     def test_matched_prefix_takes_longest_and_respects_the_dash_boundary(self):
