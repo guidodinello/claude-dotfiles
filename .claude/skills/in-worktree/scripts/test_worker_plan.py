@@ -12,6 +12,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import worker_plan as wp  # ty: ignore[unresolved-import]
+from fake_herdr import FakeHerdr  # ty: ignore[unresolved-import]
 
 # Captured from a real worker (Claude Code, plan mode) on 2026-12-14.
 FIRST_MENU = """\
@@ -47,7 +48,84 @@ PERMISSION = """\
  ❯ 1. Yes
    2. No
 """
+# The same menu in a pane about 48 columns wide: the hint and the footer wrap (herdr 0.9.5,
+# Claude Code 2.1.358, 2026-12-29).
+NARROW_MENU = """\
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this
+        feedback
+
+   ctrl+g to edit in Nvim · …t-minsky.md ·
+   esc to cancel
+"""
+# Real prompts from the same day, under a plan menu the agent had quoted in its reply.
+QUOTE = """\
+  Would you like to proceed?
+  ❯ 1. Yes, and use auto mode
+    2. Yes, manually approve edits
+    3. Tell Claude what to change
+
+"""
+REAL_QUESTION = """\
+────────────────────────────────────────
+  Ask · Color
+
+  Which color?
+  ❯ 1. Red
+       Choose red
+    2. Blue
+       Choose blue
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+"""
+REAL_BASH_PERMISSION = """\
+● Writing probe.txt containing x in the working directory
+  ⎿  $ python3 -c "open('probe.txt','w').write('x')"
+
+────────────────────────────────────────
+ Bash command
+ Write probe.txt containing x in the working directory
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ python3 -c "open('probe.txt','w').write('x')"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: python3 *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+"""
+REAL_WRITE_PERMISSION = """\
+● Write(probe2.txt)
+
+────────────────────────────────────────
+ Create file
+ probe2.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create probe2.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+"""
+LIVE_MENUS = {"first": FIRST_MENU, "revised": REVISED_MENU, "narrow": NARROW_MENU}
 QUOTED_SCREENS = {
+    "real question": QUOTE + REAL_QUESTION,
+    "real bash permission": QUOTE + REAL_BASH_PERMISSION,
+    "real write permission": QUOTE + REAL_WRITE_PERMISSION,
     "quote with its footer": FIRST_MENU + PERMISSION,
     "quote without its footer": FIRST_MENU.split("   ctrl+g")[0] + PERMISSION,
 }
@@ -117,18 +195,18 @@ class FeedbackRouteTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def test_a_working_agent_is_refused(self):
-        with mock.patch.object(wp, "agent", return_value={"agent_status": "working"}):
+    def refusal(self, **herdr):
+        with FakeHerdr(agents=[{"name": "w", "pane_id": "p", "cwd": "/wt"}], **herdr):
             with self.assertRaises(wp.GateError) as ctx:
                 wp.gate("w", None)
         self.assertEqual(wp.EXIT_REFUSED, ctx.exception.code)
+        return str(ctx.exception)
+
+    def test_a_working_agent_is_refused(self):
+        self.assertIn("is working", self.refusal(status="working", screen=FIRST_MENU))
 
     def test_blocked_on_a_question_is_refused(self):
-        with mock.patch.object(wp, "agent", return_value={"agent_status": "blocked"}), \
-             mock.patch.object(wp, "screen", return_value=QUESTION):
-            with self.assertRaises(wp.GateError) as ctx:
-                wp.gate("w", None)
-        self.assertIn("not at the plan menu", str(ctx.exception))
+        self.assertIn("not at the plan menu", self.refusal(status="blocked", screen=QUESTION))
 
     def test_show_prints_the_plan_then_its_sha(self):
         out = io.StringIO()
@@ -137,18 +215,6 @@ class GateTest(unittest.TestCase):
             self.assertEqual(0, wp.cmd_show(mock.Mock(slug="w", config_dir=None)))
         self.assertEqual("the plan\n\nplan-sha: aab8f06fecd1\n", out.getvalue())
 
-    def test_approve_sends_the_auto_mode_option_for_the_plan_that_was_read(self):
-        info = {"agent_status": "blocked", "cwd": "/wt", "pane_id": "p"}
-        sent = []
-        args = mock.Mock(slug="w", sha=wp.plan_sha("the plan"), config_dir=None)
-        with mock.patch.object(wp, "gate", return_value=(info, wp.parse_menu(REVISED_MENU), "the plan")), \
-             mock.patch.object(wp, "run", side_effect=lambda cmd: sent.append(cmd) or ""), \
-             mock.patch.object(wp, "wait_unblocked", return_value="working"):
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(0, wp.cmd_approve(args))
-        self.assertEqual([["herdr", "agent", "send-keys", "w", "1"]], sent)
-
-
 class LiveMenuTest(unittest.TestCase):
     """The whole command against a fake herdr. The sha is the right one, so only the screen
     can get a command refused."""
@@ -156,26 +222,20 @@ class LiveMenuTest(unittest.TestCase):
     PLAN = "the plan"
 
     def command(self, screen, *argv):
-        """(exit code, stdout, stderr, the herdr calls that are not reads)."""
-        info = {"agent_status": "blocked", "cwd": "/wt", "pane_id": "p"}
-        sent = []
-
-        def herdr(cmd):
-            if cmd[:3] == ["herdr", "agent", "get"]:
-                return json.dumps({"result": {"agent": info}})
-            if cmd[:3] == ["herdr", "agent", "read"]:
-                return screen
-            sent.append(cmd[1:])
-            return ""
-
+        """(exit code, stdout, stderr, the herdr calls that change something)."""
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(wp, "run", side_effect=herdr), \
+        worker = {"name": "w", "pane_id": "p", "cwd": "/wt"}
+        with FakeHerdr(screen=screen, status="blocked", after_keys="working", agents=[worker]) as fake, \
              mock.patch.object(wp, "current_plan", return_value=self.PLAN), \
-             mock.patch.object(wp, "wait_unblocked", return_value="working"), \
              mock.patch.object(wp.time, "sleep"), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = wp.main(list(argv))
-        return code, out.getvalue(), err.getvalue(), sent
+            return code, out.getvalue(), err.getvalue(), fake.writes
+
+    def test_an_agent_herdr_does_not_know_is_an_error(self):
+        code, _out, err, sent = self.command(FIRST_MENU, "show", "someone-else")
+        self.assertEqual((1, []), (code, sent))
+        self.assertIn("agent_not_found", err)
 
     def test_a_quoted_menu_above_a_live_prompt_is_refused(self):
         sha = wp.plan_sha(self.PLAN)
@@ -192,7 +252,7 @@ class LiveMenuTest(unittest.TestCase):
                     self.assertIn("herdr agent attach w", err)
 
     def test_approve_acts_on_a_real_live_menu(self):
-        for screen in (FIRST_MENU, REVISED_MENU):
+        for screen in LIVE_MENUS.values():
             code, _out, _err, sent = self.command(
                 screen, "approve", "w", "--sha", wp.plan_sha(self.PLAN)
             )
@@ -200,7 +260,7 @@ class LiveMenuTest(unittest.TestCase):
             self.assertEqual([["agent", "send-keys", "w", "1"]], sent)
 
     def test_revise_acts_on_a_real_live_menu(self):
-        for screen in (FIRST_MENU, REVISED_MENU):
+        for screen in LIVE_MENUS.values():
             code, _out, _err, sent = self.command(
                 screen, "revise", "w", "--sha", wp.plan_sha(self.PLAN), "use sqlite"
             )

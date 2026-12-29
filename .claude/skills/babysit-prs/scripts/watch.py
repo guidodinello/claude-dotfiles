@@ -68,7 +68,11 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "in-worktree" / "scripts"))
+import herdr  # noqa: E402
 
 PR_FIELDS = "state,mergeStateStatus,labels,reviews,comments,statusCheckRollup,headRefOid"
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
@@ -286,11 +290,12 @@ def make_fetch_pr(repo: str | None) -> Callable[[int], dict[str, Any]]:
 
 
 def fetch_agents() -> list[dict[str, Any]]:
-    payload = run_json(["herdr", "agent", "list"])
     try:
-        return payload["result"]["agents"]
-    except (KeyError, TypeError) as exc:
-        raise WatchError("herdr agent list: unexpected JSON shape") from exc
+        return herdr.agents(timeout=60)
+    except herdr.HerdrMissing as exc:
+        raise WatchError(str(exc), EXIT_MISSING_BINARY) from exc
+    except herdr.HerdrError as exc:
+        raise WatchError(str(exc)) from exc
 
 
 def emit(kind: str, target: object, text: str) -> None:

@@ -8,10 +8,12 @@ import sys
 import tempfile
 import unittest
 from typing import Any
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import watch  # noqa: E402  # ty: ignore[unresolved-import]
+from fake_herdr import FakeHerdr  # noqa: E402  # ty: ignore[unresolved-import]  # watch put its folder on sys.path
 
 
 def check(name: str, status: str = "COMPLETED", conclusion: str = "SUCCESS") -> dict[str, Any]:
@@ -142,6 +144,28 @@ class DiffAgents(unittest.TestCase):
         self.assertIs(watch.find_agent(agents, "w"), agents[0])
         self.assertIs(watch.find_agent(agents, "p:2"), agents[1])
         self.assertIsNone(watch.find_agent(agents, "zzz"))
+
+
+class FetchAgents(unittest.TestCase):
+    def test_lists_what_herdr_answers(self) -> None:
+        with FakeHerdr(agents=[{"name": "w", "pane_id": "p"}], status="working"):
+            self.assertEqual(
+                [{"name": "w", "pane_id": "p", "agent_status": "working"}], watch.fetch_agents()
+            )
+
+    def test_an_error_is_reported_from_either_stream(self) -> None:
+        for stream in ("stderr", "stdout"):
+            with self.subTest(stream=stream):
+                with FakeHerdr(errors={"agent list": ["server_unavailable"]}, error_stream=stream):
+                    with self.assertRaisesRegex(watch.WatchError, "server_unavailable") as caught:
+                        watch.fetch_agents()
+                self.assertEqual(0, caught.exception.code)  # may pass: not fatal at once
+
+    def test_a_missing_herdr_is_fatal(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"PATH": empty}):
+            with self.assertRaises(watch.WatchError) as caught:
+                watch.fetch_agents()
+        self.assertEqual(watch.EXIT_MISSING_BINARY, caught.exception.code)
 
 
 class Loop(unittest.TestCase):

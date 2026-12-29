@@ -34,7 +34,6 @@ Exit codes: 0 done, 2 refused (no live plan menu, no plan, sha mismatch), 3 herd
 
 import argparse
 import importlib.util
-import json
 import os
 import subprocess
 import sys
@@ -43,6 +42,8 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import herdr  # noqa: E402
 
 EXIT_REFUSED = 2
 EXIT_MISSING_TOOL = 3
@@ -77,17 +78,6 @@ REVISE_LABEL = _orca.REVISE_LABEL
 plan_sha = _tx.plan_sha
 
 
-def run(cmd: list[str]) -> str:
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    except FileNotFoundError as exc:
-        raise GateError(f"{cmd[0]} is not installed", EXIT_MISSING_TOOL) from exc
-    if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip()
-        raise GateError(f"{' '.join(cmd[:3])} failed ({proc.returncode}): {detail}")
-    return proc.stdout
-
-
 def option_number(menu: dict[str, str], label: str) -> str:
     number = _orca.find_option(menu, label)
     if number is None:
@@ -98,16 +88,6 @@ def option_number(menu: dict[str, str], label: str) -> str:
 def feedback_route(text: str) -> str:
     """'inline' when the text can be typed into the menu, else 'file'."""
     return "inline" if "\n" not in text.strip() and len(text.strip()) <= MAX_INLINE else "file"
-
-
-def agent(slug: str) -> dict[str, Any]:
-    return json.loads(run(["herdr", "agent", "get", slug]))["result"]["agent"]
-
-
-def screen(slug: str) -> str:
-    # A blocked agent's scrollback cannot be read (herdr: agent_not_idle); the menu is
-    # on the visible screen anyway.
-    return run(["herdr", "agent", "read", slug, "--source", "visible"])
 
 
 def current_plan(cwd: str, config_dir: str | None) -> str:
@@ -125,13 +105,13 @@ def current_plan(cwd: str, config_dir: str | None) -> str:
 
 
 def gate(slug: str, config_dir: str | None) -> tuple[dict[str, Any], dict[str, str], str]:
-    info = agent(slug)
+    info = herdr.agent(slug)
     if info.get("agent_status") != "blocked":
         raise GateError(
             f"agent {slug} is {info.get('agent_status')}, not blocked at the plan menu",
             EXIT_REFUSED,
         )
-    text = screen(slug)
+    text = herdr.screen(slug)
     read_screen = f"herdr agent read {slug} --source visible"
     menu = parse_menu(text)
     if menu is None:
@@ -167,7 +147,7 @@ def wait_unblocked(slug: str, seconds: float = 20.0) -> str:
     deadline = time.monotonic() + seconds
     status = "blocked"
     while time.monotonic() < deadline:
-        status = str(agent(slug).get("agent_status"))
+        status = str(herdr.agent(slug).get("agent_status"))
         if status != "blocked":
             return status
         time.sleep(1)
@@ -194,7 +174,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_approve(args: argparse.Namespace) -> int:
     _info, menu, plan = gate(args.slug, args.config_dir)
     check_sha(plan, args.sha)
-    run(["herdr", "agent", "send-keys", args.slug, option_number(menu, APPROVE_LABEL)])
+    herdr.send_keys(args.slug, option_number(menu, APPROVE_LABEL))
     status = wait_unblocked(args.slug)
     print(f"approved plan {args.sha}; agent {args.slug} is {status}, coding in auto mode")
     return 0
@@ -212,11 +192,11 @@ def cmd_revise(args: argparse.Namespace) -> int:
         path = feedback_file(str(info["cwd"]))
         path.write_text(text, encoding="utf-8")
         line = f"Read my feedback on the plan in {path} and revise the plan."
-    run(["herdr", "agent", "send-keys", args.slug, option_number(menu, REVISE_LABEL)])
+    herdr.send_keys(args.slug, option_number(menu, REVISE_LABEL))
     time.sleep(1)
-    run(["herdr", "pane", "send-text", str(info["pane_id"]), line])
+    herdr.send_text(str(info["pane_id"]), line)
     time.sleep(1)
-    run(["herdr", "agent", "send-keys", args.slug, "enter"])
+    herdr.send_keys(args.slug, "enter")
     status = wait_unblocked(args.slug)
     print(f"sent feedback on plan {args.sha}; agent {args.slug} is {status}, re-planning")
     return 0
@@ -248,6 +228,9 @@ def main(argv: list[str] | None = None) -> int:
     except GateError as exc:
         print(f"FATAL {exc}", file=sys.stderr)
         return exc.code
+    except herdr.HerdrError as exc:
+        print(f"FATAL {exc}", file=sys.stderr)
+        return EXIT_MISSING_TOOL if isinstance(exc, herdr.HerdrMissing) else 1
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
 """Unit tests for spawn_worker.py. Run: python3 -I test_spawn_worker.py."""
 
+import contextlib
+import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,6 +13,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spawn_worker as sw  # ty: ignore[unresolved-import]
+from fake_herdr import FakeHerdr  # ty: ignore[unresolved-import]
 
 
 class Conflicts(unittest.TestCase):
@@ -108,45 +112,6 @@ class Paths(unittest.TestCase):
         self.assertTrue(sw.REVIEWER.is_file(), sw.REVIEWER)
 
 
-class StartCommand(unittest.TestCase):
-    def test_worker_starts_in_auto_mode_with_the_model(self) -> None:
-        cmd = sw.start_command("fix-1", "w1:p1", "opus", "auto")
-        self.assertEqual(cmd[:4], ["herdr", "agent", "start", "fix-1"])
-        self.assertEqual(
-            cmd[cmd.index("--") + 1 :], ["--model", "opus", "--permission-mode", "auto"]
-        )
-        self.assertIn("w1:p1", cmd)
-
-    def test_permission_mode_is_passed_through(self) -> None:
-        cmd = sw.start_command("fix-1", "w1:p1", "opus", "plan")
-        self.assertEqual(cmd[-2:], ["--permission-mode", "plan"])
-
-
-class StartRace(unittest.TestCase):
-    def test_retries_only_the_start_race(self) -> None:
-        calls = []
-
-        def flaky() -> str:
-            calls.append(1)
-            if len(calls) < 3:
-                raise sw.SpawnError("agent_pane_busy")
-            return "ok"
-
-        self.assertEqual(sw.retry_start_race(flaky, sleep=lambda _: None), "ok")
-        self.assertEqual(len(calls), 3)
-
-    def test_other_errors_are_not_retried(self) -> None:
-        calls = []
-
-        def broken() -> str:
-            calls.append(1)
-            raise sw.SpawnError("something else")
-
-        with self.assertRaises(sw.SpawnError):
-            sw.retry_start_race(broken, sleep=lambda _: None)
-        self.assertEqual(len(calls), 1)
-
-
 class Refusals(unittest.TestCase):
     def test_outside_herdr_is_refused_before_anything_runs(self) -> None:
         with (
@@ -199,14 +164,81 @@ class Gotchas(unittest.TestCase):
         self.assertTrue(brief.endswith("- yt-dlp needs --js-runtimes node"))
 
 
-class StartupError(unittest.TestCase):
-    def test_a_blocked_startup_points_at_the_trust_dialog(self) -> None:
-        exc = sw.startup_error(sw.SpawnError("herdr agent start failed (1): agent_not_ready"))
-        self.assertIn("folder-trust dialog", str(exc))
+class SpawnTest(unittest.TestCase):
+    """The whole command: a real git repo with an origin, and a fake herdr."""
 
-    def test_other_errors_pass_through(self) -> None:
-        original = sw.SpawnError("something else")
-        self.assertIs(original, sw.startup_error(original))
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        env = {
+            "HERDR_ENV": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            **{f"GIT_{who}_{what}": "t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
+        }
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.repo, self.worktree = root / "repo", root / "repo-wt-fix-1"
+        origin = root / "origin.git"
+        self.git("init", "-q", "--bare", "-b", "main", str(origin))
+        self.git("init", "-q", "-b", "main", str(self.repo))
+        self.git("-C", str(self.repo), "commit", "-q", "--allow-empty", "-m", "first")
+        self.git("-C", str(self.repo), "remote", "add", "origin", str(origin))
+        self.git("-C", str(self.repo), "push", "-q", "origin", "main")
+        self.brief = root / "brief.md"
+        self.brief.write_text("fix `it` for $5\n")
+
+    @staticmethod
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    def spawn(self, *extra: str) -> tuple[int, str]:
+        out = io.StringIO()
+        argv = ["fix-1", "--brief", str(self.brief), "--repo-dir", str(self.repo),
+                "--base", "origin/main", "--config-dir", "/h/.claude-work", *extra]  # fmt: skip
+        with contextlib.redirect_stdout(out), mock.patch.object(sw.herdr.time, "sleep"):
+            return sw.main(argv), out.getvalue()
+
+    def test_starts_the_worker_through_the_start_race_and_briefs_it(self) -> None:
+        with FakeHerdr(errors={"agent start": ["agent_pane_busy"]}) as fake:
+            code, out = self.spawn("--permission-mode", "plan")
+            self.assertEqual(0, code, out)
+            (create,) = fake.named("workspace create")
+            self.assertEqual(str(self.worktree), create[create.index("--cwd") + 1])
+            self.assertIn("CLAUDE_CONFIG_DIR=/h/.claude-work", create)
+            starts = fake.named("agent start")
+            self.assertEqual(2, len(starts))
+            self.assertEqual(
+                ["--model", "opus", "--permission-mode", "plan"], starts[1][starts[1].index("--") + 1 :]
+            )
+            self.assertEqual([["agent", "prompt", "fix-1", "fix `it` for $5"]], fake.named("agent prompt"))
+        self.assertTrue(self.worktree.is_dir())
+        self.assertIn("worker_plan.py show fix-1", out)
+
+    def test_a_blocked_startup_is_explained_and_everything_is_kept(self) -> None:
+        with FakeHerdr(errors={"agent start": ["agent_not_ready"]}) as fake:
+            code, out = self.spawn()
+            self.assertEqual(1, code)
+            self.assertEqual([], fake.named("agent prompt"))
+            self.assertEqual(["fix-1"], fake.open_labels)
+        self.assertIn("folder-trust dialog", out)
+        self.assertIn("herdr agent prompt fix-1", out)
+        self.assertRegex(out, r"tear down with: .*teardown\.py .*repo-wt-fix-1 --label fix-1")
+
+    def test_no_label_in_the_teardown_command_when_the_workspace_was_never_created(self) -> None:
+        with FakeHerdr(errors={"workspace create": ["boom"]}):
+            code, out = self.spawn()
+        self.assertEqual(1, code)
+        self.assertIn("tear down with:", out)
+        self.assertNotIn("--label", out)
+
+    def test_a_label_already_in_herdr_is_refused_before_anything_is_created(self) -> None:
+        with FakeHerdr(workspaces=[{"workspace_id": "w1", "label": "fix-1"}]) as fake:
+            self.assertEqual(sw.EXIT_REFUSED, self.spawn()[0])
+            self.assertEqual([], fake.writes)
+        self.assertFalse(self.worktree.exists())
 
 
 if __name__ == "__main__":
