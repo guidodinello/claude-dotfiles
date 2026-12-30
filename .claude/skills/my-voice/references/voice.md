@@ -97,8 +97,12 @@ is public).
 - Handing work over: lead with the value (a concrete finding, what it prevents), once.
 - When the reader has to act somewhere (review a PR, edit a setting, open a dashboard), link straight to
   that place so they act in one click. Fewer steps for them is the point (2 Dec 2026).
+- Vary how an ask opens. "quick question", "quick one" and "qq" wear out fast, so often just start with what
+  you noticed ("I noticed the designs use …") and ask at the end (22 Dec 2026).
 - In a group message, ask the group ("what do you guys think?"). Don't name who owes something in
   front of others.
+- Propose a change to someone else's idea or decision with "we could ...", not "I'd ..." or "I'll ...". It sounds
+  collaborative and makes it easy for them to say no (30 Dec 2026).
 - When giving a date, ground it in what is left and who owns the open pieces.
 - After review feedback to a colleague, close with a short reassuring line that puts the nitpicks in
   proportion ("but beyond the small stuff it's spot on") (4 Dec 2026).
