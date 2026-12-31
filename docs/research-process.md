@@ -5,9 +5,8 @@ Some skills and rules here are researched first and written second. These are th
 ## When research is worth it
 
 Research it when most of these hold: the guidance loads often, so a wrong line is paid for many
-times; you can't judge the answer yourself; the facts move (versions, APIs, regulations); the sources
-are known to disagree. Skip it for a local convention, a one-off, or anything a linter already enforces (configure the
-linter instead).
+times; you can't judge the answer yourself; the facts move (versions, APIs, regulations); the
+sources are known to disagree. Skip it for a local convention, a one-off, or what a linter enforces.
 
 ## 1. State the purpose
 
@@ -32,38 +31,36 @@ for not matching one; dropping happens only in step 7.
 
 ## 5. Read the sources in depth
 
-Write the list before reading: each URL and what to take from it. In order of authority:
-
-1. The spec or official docs, for the exact version in use.
-2. The changelog and source code, which settle it when the docs lag.
-3. Peer-reviewed papers and maintainers' books.
-4. Guides from large organisations.
-5. Practitioner posts.
-
-A search snippet is a lead, not evidence. You need one primary source for what a tool does, and two
-independent ones for a judgment call. Stop when a new source changes no rule.
+Write the list before reading: each URL and what to take from it. In order of authority: the spec or
+official docs for the exact version in use; the changelog and source code, which settle it when the
+docs lag; peer-reviewed papers and maintainers' books; guides from large organisations; practitioner
+posts. A search snippet is a lead, not evidence. You need one primary source for what a tool does,
+and two independent ones for a judgment call. Stop when a new source changes no rule.
 
 ## 6. Take notes, then have them checked
 
-Note one claim at a time, with its URL. The check is done by someone who didn't write the notes: a fresh session or agent that gets the
-claims and the URLs, not your reasoning. It fetches each source's raw text with `curl`,
-string-matches every quote and number, and downgrades what fails. A tool that summarises pages
-paraphrases them, so its output doesn't pass.
+Note one claim at a time, with its URL. The check is done by someone who didn't write the notes: a
+fresh session or agent that gets the claims and the URLs, not your reasoning. It fetches each
+source's raw text with `curl`, string-matches every quote and number, and downgrades what fails. A
+tool that summarises pages paraphrases them, so its output doesn't pass.
 
 - A number keeps its denominator and its source.
 - Code examples are compiled or run.
-- Each claim gets one tag:
+- Each claim gets one tag: the first row below that applies.
 
-| Tag | Meaning |
-|---|---|
-| `[V]` | Matched against the raw text of the primary source. Quoted wording is verbatim. |
-| `[V~]` | Read, but not matched against the primary's raw text: a secondary page, a summarising fetch, or not reached by the check. Check again before quoting. |
-| `[B]` | Book with no free full text. Paraphrase, never quote. |
-| `[S]` | Search snippet or someone else's summary. Paraphrase, never quote. |
+| Ask, in this order | Tag | What you may write |
+|---|---|---|
+| Does it match the raw text of the primary source? | `[V]` | Quote it verbatim. |
+| Was the primary read, but not matched? | `[V~]` | Check again before quoting. |
+| Is it from a book with no free full text? | `[B]` | Paraphrase only. |
+| Is it from anything else: a snippet, a summary, a secondary page? | `[S]` | Paraphrase only. |
+
+A claim that fails its check is corrected to what the source says, moved to the tag that now fits,
+or removed.
 
 ## 7. Curate
 
-This is the point of the whole process. First judge the baseline against what you read. Then a rule
+This is the point of the process. First judge the baseline against what you read. Then a rule
 stays only if all three hold:
 
 - it changes what the reader does (the baseline shows what already comes out right)
@@ -80,9 +77,8 @@ When two rules compete for space, keep the one whose mistake costs more.
   line, sources, tags, strength, disagreements and known gaps.
 
 A skill's reference goes in its `references/` folder. A rule's goes in `docs/research/<topic>.md`,
-never under `.claude/rules/`: a rules file without `paths:`
-[loads at launch](https://code.claude.com/docs/en/memory) in every project, and subfolders are read
-too.
+never under `.claude/rules/`: a rules file without `paths:` [loads at
+launch](https://code.claude.com/docs/en/memory) in every project, and subfolders are read too.
 
 **Disagreements and thin evidence** go in the reference:
 
@@ -93,9 +89,12 @@ too.
   **Mixed** (evidence both ways, or from a neighbouring setting), **Weak** (expert opinion, no
   measurement), **Analogy** (solid in another field).
 
-Official docs contradict each other too, so check the changelog. PyO3 0.30.1's free-threading page
-says free-threaded Python has no equivalent of the limited API yet, while its building page and the
-0.29.0 changelog document one, `abi3t`, for Python 3.15 and later.
+Official docs contradict each other too, so check the changelog. In PyO3 0.30.1, the [free-threading
+page](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/free-threading.md) says free-threaded
+Python has no equivalent of the limited API yet. The [building
+page](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md) and the
+[0.29.0 changelog](https://github.com/PyO3/pyo3/blob/v0.30.1/CHANGELOG.md) document one, `abi3t`,
+for Python 3.15 and later. The changelog settles it: `abi3t` exists.
 
 ## 9. Try it
 
@@ -105,15 +104,17 @@ Repeat the baseline task with the guidance. If nothing changes, it is too vague 
 
 - A provenance line with the date and the versions covered.
 - On a refresh, log which sources loaded and which failed, write old → new for every changed value,
-  and mark `[unverified]` what you could not confirm.
+  and retag what you could not confirm.
 - Look again when there is a new major version or edition, a source moves, or a rule proves wrong.
   Otherwise once a year for tool facts.
 
 ## Where this comes from
 
-The tags, disagreements, strength scale and refresh log come from the references behind
-[`/write-tests`](../.claude/skills/write-tests/references/test-philosophy.md) and
-[`/metacognition`](../.claude/skills/metacognition/references/metacognition-philosophy.md), and from
-the `meta-skill-*-audit-improver` skills. Where the two references define a tag differently, this
-page uses what the check matched, not which note the claim came from. Existing files keep their own
-legends.
+Parts of this were done before, none of them everywhere. The tags and disagreement sections come from
+the references behind [`/write-tests`](../.claude/skills/write-tests/references/test-philosophy.md)
+and [`/metacognition`](../.claude/skills/metacognition/references/metacognition-philosophy.md), the
+strength scale from the second, and the refresh log from the `meta-skill-*-audit-improver` skills.
+Only one heuristic had its quotes checked in PR 92 (T40), the second pass of PR 132 left some details
+out, only the db-scalability improver logs old → new for every change and marks what it could not
+confirm, and two of the four disagreements in `test-philosophy.md` pick no side. The rest is new
+here. Existing files keep their own tags.

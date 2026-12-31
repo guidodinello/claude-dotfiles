@@ -2,7 +2,7 @@
 
 Slash-command skills available in Claude Code via `/skill-name`.
 
-Skills built on research follow [How research-backed guidance is made](research-process.md).
+New skills built on research follow [How research-backed guidance is made](research-process.md).
 
 ## Default enablement (`skillOverrides`)
 
