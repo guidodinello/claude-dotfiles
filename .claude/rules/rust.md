@@ -11,7 +11,6 @@ paths:
 
 # Rust — Agent Code Guidelines
 
-Rust-specific rules only.
 Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17, uv 0.13.
 
 ## Errors
@@ -72,6 +71,7 @@ pub enum Order {
 
 Write and review tests with the `/write-tests` skill.
 
+- **Unit tests go in `#[cfg(test)] mod tests`; `tests/` is for the public API.**
 - **Give public functions a `///` example that asserts:** `cargo test` runs it,
   so the docs can't silently go stale.
 - **Use `?` in those examples, not `unwrap`,** ending with a hidden
@@ -92,8 +92,7 @@ unnecessary_wraps = "warn"      # private fn whose `Result` is never `Err`
 undocumented_unsafe_blocks = "warn" # each block says why, in `// SAFETY:`
 ```
 
-- **Add `allow-unwrap-in-tests = true` to `clippy.toml`:** a panic is how a test
-  fails.
+- **Add `allow-unwrap-in-tests = true` to `clippy.toml`:** tests fail by panic.
 - **Never enable `restriction` as a whole** (its lints can contradict each
   other), and pick from `pedantic`: some of it fires on good code.
 - **Silence a lint with `#[expect(lint, reason = "…")]`, not `#[allow]`:** it
@@ -126,9 +125,10 @@ Write the current names; older code and model memory use the old ones.
 | `.downcast()`, `GILOnceCell` | `.cast()`, `PyOnceLock` |
 | `extension-module` feature | remove it (maturin 1.9.4 or newer) |
 
-- **Keep logic in plain Rust; `#[pyfunction]` only converts and calls:** plain
-  Rust tests then cover it. `cargo test` still needs a Python, as PyO3 links
-  to it: set one up in CI (`uv run cargo test` uses the project's).
+- **Keep logic in plain Rust; `#[pyfunction]` only converts and calls:** Rust
+  tests then cover it. Clippy and `cargo test` both need a Python, so set one up
+  in CI (`uv run` hands Cargo the project's). On Linux, if the test binary can't
+  load `libpython`, set `LD_LIBRARY_PATH` to that Python's `sysconfig` `LIBDIR`.
 - **Take Rust types and a whole batch per call:** arguments are converted, and
   many small calls take longer than one large one.
 - **Turn errors into exceptions** with `impl From<MyError> for PyErr`: a panic
@@ -141,13 +141,13 @@ Write the current names; older code and model memory use the old ones.
   or methods:** read the callers first, since `a, b = result` can break.
 - **Ship a `<module>.pyi` stub** for type checkers. Pure Rust project: put it
   next to `pyproject.toml`, or the wheel omits it (maturin adds `py.typed`).
-  Crate in a subfolder: also add `include = [{ path = "<module>.pyi",
-  format = "sdist" }]` under `[tool.maturin]`, or the sdist omits it.
+  Crate in a subfolder: the sdist omits it unless `[tool.maturin]` has
+  `include = [{ path = "<module>.pyi", format = "sdist" }]`.
   Mixed project: put it in the Python package and add `py.typed` yourself.
 - **With uv, set `cache-keys` under `[tool.uv]`:** by default a `.rs` edit
-  rebuilds nothing, so `uv run pytest` tests the old binary. The list replaces
-  the default: `[{ file = "pyproject.toml" }, { file = "Cargo.*" },
-  { file = "src/**/*.rs" }]`, with paths relative to `pyproject.toml`.
+  rebuilds nothing, so `uv run pytest` tests the old binary. Replace that with
+  `[{ file = "pyproject.toml" }, { file = "Cargo.*" }, { file = "src/**/*.rs" }]`
+  (crate in a subfolder: prefix its folder to `Cargo.*` and `src`).
 - **`abi3-pyXY` gives one wheel per platform,** but free-threaded Python can't
   load it (`abi3t` needs 3.15).
 - **Test both sides:** `cargo test` for logic, then `maturin develop` and

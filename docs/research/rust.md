@@ -91,6 +91,7 @@ maturin, uv, thiserror and Python link to release tags; the rest link to their d
 
 | Claim | Source | Tag | Strength |
 |---|---|---|---|
+| Unit tests sit beside the code; `tests/` uses the public API only | [Book 11.3](https://github.com/rust-lang/book/blob/main/src/ch11-03-test-organization.md) | `[V]` |  |
 | `cargo test` runs a library's doc examples | [cargo test](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-test.md) | `[V]` |  |
 | Doc tests make sure examples are up to date and working | [rustdoc](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/rustdoc/src/write-documentation/documentation-tests.md) | `[V]` |  |
 | Public functions should have a rustdoc example, within reason | [API C-EXAMPLE](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` | Weak |
@@ -157,6 +158,8 @@ maturin, uv, thiserror and Python link to release tags; the rest link to their d
 | Keep the logic in plain Rust | reasoned: Rust tests can then call it without conversions | none | Weak |
 | PyO3 takes `PYO3_PYTHON`, else the active virtualenv or Conda environment (neither if both are set), else `python` or `python3` | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md), [impl_.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/pyo3-build-config/src/impl_.rs) | `[V]` |  |
 | By default PyO3 links `libpython`; with no usable interpreter it still attempts stable ABI extension modules, with a warning | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md), [impl_.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/pyo3-build-config/src/impl_.rs) | `[V]` |  |
+| Since Rust 1.90, `x86_64-unknown-linux-gnu` links with LLD by default | [Rust 1.90.0](https://github.com/rust-lang/blog.rust-lang.org/blob/main/content/Rust-1.90.0.md) | `[V]` |  |
+| On Linux, set `LD_LIBRARY_PATH` to the Python's `LIBDIR` if the test binary can't load `libpython` | reasoned: the loader doesn't search a uv-managed Python; run below | none | Mixed |
 | Taking Rust library types as arguments incurs a conversion cost | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` |  |
 | For most PyO3 use the conversion cost of Rust types is worth paying | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` | Weak |
 | Pass a whole batch per call | reasoned: measured below: many small calls take longer than one | none | Weak |
@@ -205,13 +208,29 @@ On macOS with the versions above:
   `include`. A mixed project keeps the stub in its Python package.
 - uv without `cache-keys` rebuilt after neither an `.rs` edit nor a `Cargo.toml` edit; with the
   rule's line, after both.
-- With no Python on `PATH`, `cargo test` fails with "no Python 3.x interpreter found", with and
-  without `abi3`. `uv run cargo test` used the project's 3.12, not the system's 3.15.
+- With no Python on `PATH`, `cargo check`, `build`, `clippy` and `test` fail with "no Python 3.x
+  interpreter found", and `test` with `abi3` too. `uv run cargo test` used the project's 3.12, not
+  the system's 3.15.
+- With the crate in a subfolder, uv rebuilt after an edit only with the folder prefixed to
+  `Cargo.*` and `src`. Both inline tables in the rule parse with Python 3.12's `tomllib`.
 - With `rust-version = "1.102"`, Cargo 1.101 names it. Cargo 1.84 on an edition 2024 crate stops on
   "feature `edition2024` is required"; on an edition 2021 crate it names the version.
 - Under `forbid`, a local `#[expect(unsafe_code)]` is error E0453; under `deny` it compiles.
 - Matching 300 short names: one call takes 162 µs, 300 calls of one name 227 µs (best runs, on a
   loaded machine).
+
+`uv run cargo test` in Linux containers (`rust:1.101-slim-bookworm` with no system Python, uv
+0.13.13, managed CPython 3.14.10; x86_64 emulated):
+
+| Tests | aarch64 | x86_64 |
+|---|---|---|
+| plain Rust only | `libpython` not found | pass: the binary doesn't depend on it |
+| plain Rust only, `-C linker-features=-lld` | not run | `libpython` not found |
+| one calls Python | `libpython` not found | `libpython` not found |
+
+`LD_LIBRARY_PATH` set to `LIBDIR` fixed every failure. An image with its own Python of the same
+minor version (`uv:python3.14-bookworm`) hid it: the binary loaded the image's `libpython`, and a
+managed 3.12 failed there. A system Python needs `python3-dev`, or linking fails.
 
 ## Curating
 
@@ -221,9 +240,10 @@ section, and a needless `PyResult` (`unnecessary_wraps`, in the `[lints]` table,
 only). Cut: a second error example, for space, and `py.detach` in the example, which would have
 detached on tiny inputs.
 
-Dropped after the first use, to make room: unit tests in the file (judged the default layout, not
-observed in the baseline), keeping rustfmt's defaults (`cargo fmt --check` stays), and the separate
+Dropped after the first use, to make room: keeping rustfmt's defaults, and the separate
 `Cargo.lock`, `unsafe` and `// SAFETY:` bullets, now in the CI line and the `[lints]` comments.
+Nothing enforces the defaults now: `cargo fmt --check` follows the project's own config. It is style
+only.
 
 Stayed although something else covers part of it:
 
@@ -297,6 +317,8 @@ reported five things the rule got wrong or left out.
 - Not covered: async, threads inside Rust, traits and generics, macros, FFI other than PyO3, profiling.
 - Most judgments rest on one source, and the reasoned ones on none, where the process page asks for
   two. None has an outcome measurement behind it.
+- The Linux runs used containers only: no desktop distribution, no Windows, and a system Python
+  on Debian only.
 - No source found for batching calls; PyO3's performance guide says nothing about it.
 - One baseline and one rerun, one model, one crate. A rule cut because the baseline got it right may
   still be needed by a weaker model or a bigger task.
@@ -312,7 +334,7 @@ added rows were checked again, and all held.
 | uv | no rule | set `cache-keys` |
 | `.pyi` stub | beside `pyproject.toml` | also `include` it when the crate is in a subfolder |
 | advisories | `cargo deny` in CI | unless Dependabot alerts are on |
-| plain Rust | testable without Python | `cargo test` still needs a Python |
+| plain Rust | testable without Python | Clippy and `cargo test` need one; on Linux maybe `LD_LIBRARY_PATH` |
 | `rust-version` | an older toolchain says why it fails | unless its Cargo can't read the edition |
 | needing `unsafe` | remove the `forbid` line | `deny` plus a local `#[expect]` |
 
