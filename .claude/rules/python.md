@@ -129,11 +129,16 @@ line-length = 100
 
 [tool.ruff.lint]
 extend-select = ["A003", "ASYNC", "B", "F", "RUF006"]
-ignore = ["TRY004"]  # wrong type in outside data is a ValueError
 ```
 
 - **Don't list what is already on** (`I001`, `BLE001`, `RUF100`), and leave out
   `target-version`: ruff reads `requires-python`.
+- **Leave `TRY004` on.** Add `ignore = ["TRY004"]` only if the code raises
+  `ValueError` for a wrong type in outside data and a caller catches exactly that.
+- **If the project bans imports (`banned-api`), add `TID251` to `extend-select`.**
+  It isn't a default, and without it the ban stops working with no message.
+- **Read every fix that needs `--unsafe-fixes`:** it can change what the code does,
+  even which exception it raises.
 - **Answer `ISC004` by reading the line:** two strings side by side in a list are
   often a missing comma. If they are one string, put parentheses around it.
 - **`uv.lock` fixes ruff's version in CI, and `rev` in the pre-commit hook.** Keep
