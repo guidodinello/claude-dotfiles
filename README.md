@@ -209,3 +209,4 @@ Skills are vendored into `.claude/skills/` so they work with Claude Code's slash
 - [Recommended plugins](docs/recommended-plugins.md) — curated MCP, LSP, and skill/agent plugins worth having
 - [Plugins, LSP & MCP guide](docs/plugins-lsp-mcp-guide.md) — token cost model, per-project enabling, env vars
 - [Claude usage insights](docs/claude-usage-insights.md) — token/cost patterns and optimization notes
+- [How research-backed guidance is made](docs/research-process.md) — sources, checking, and when to look again

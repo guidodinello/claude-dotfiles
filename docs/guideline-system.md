@@ -387,6 +387,9 @@ succeeds.
 
 ## Adding a new guideline
 
+If the content needs research first (a language or field you can't judge yourself), follow
+[How research-backed guidance is made](research-process.md).
+
 1. **Default to a rule.** Write it in `.claude/rules/<topic>.md` with `paths:`
    frontmatter scoping it to the files it's about. Generic from the start is
    easier than genericizing later — see below. Only use
