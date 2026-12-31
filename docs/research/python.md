@@ -12,7 +12,7 @@ lower.
 **Run and checked 2026-12-31** on CPython 3.12.13, 3.13.14, 3.14.6 and 3.15.3, with ruff 0.17.8 and
 uv 0.13.13, on macOS. An agent that had not written the notes matched the 34 sourced claims against the
 raw text with `curl`: 31 held, 3 said more than their source, none was unsupported. Those 3 and three
-others were reworded and checked again, and all held. One row was later dropped and six added, checked
+others were reworded and checked again, and all held. One row was later dropped and seven added, checked
 the same way.
 
 ## Questions
@@ -116,7 +116,10 @@ branch.
 | Fix ruff's version in `uv.lock` and the hook's `rev`, not in the config | reasoned: a new default set then arrives in a pull request, and CI fails there only if it finds something. `required-version` would need an edit by hand in every repo at each minor | none | Weak |
 | Without `target-version`, ruff infers it from `requires-python` in the `pyproject.toml` beside the config it finds, but not for a config passed directly | [ruff configuration](https://github.com/astral-sh/ruff/blob/0.17.8/docs/configuration.md) | `[V]` |  |
 | `TRY004` wants `TypeError` after a type check | [ruff `TRY004`](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_linter/src/rules/tryceratops/rules/type_check_without_type_error.rs) | `[V]` |  |
-| Ignore `TRY004` | reasoned: in the 6 hits below the content is wrong, not the caller's argument | none | Mixed |
+| Leave `TRY004` on; where outside data has a wrong type and a caller catches exactly `ValueError`, raise it with a `noqa` on that line | reasoned: that caller stops catching the error once it is a `TypeError` | none | Mixed |
+| `TID251`, `TID252` and `TID253` are not default rules, so without them their import bans report nothing | run below | none |  |
+| An unsafe fix can change runtime behavior, remove comments, or both | [ruff linter](https://github.com/astral-sh/ruff/blob/0.17.8/docs/linter.md) | `[V]` |  |
+| Read every fix that needs `--unsafe-fixes` | reasoned: a changed exception type can slip past the `except` that was there for it | none | Weak |
 | In an existing project, propose the ruff change | reasoned: it reports code the task doesn't touch | none | Weak |
 | Silence a rule by its code, with the reason | reasoned: a bare `noqa` hides every rule on the line, and nobody can tell later if it still applies | none | Weak |
 | `ISC004`: strings side by side in a collection are often a missing comma | [ruff `ISC004`](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_linter/src/rules/flake8_implicit_str_concat/rules/collection_literal.rs) | `[V]` | Weak |
@@ -174,16 +177,22 @@ On 3.12, 3.13, 3.14 and 3.15 unless a line names a version:
 - **The Python block in the rule** runs on all four versions and passes ruff with the rule's config,
   pyright, and mypy in strict mode.
 - **The TOML block** parses with 3.12's `tomllib`, and `uv run --locked ruff check` runs the version in
-  `uv.lock`. Ruff itself doesn't check the version: with this config 0.17.0 and 0.17.8 turn on 426
-  rules, 0.16.0 turns on 433, and 0.15.12 only 115, all without a warning.
+  `uv.lock`. Ruff itself doesn't check the version: with this config 0.17.0 and 0.17.8 turn on 427
+  rules, 0.16.0 turns on 434, and 0.15.12 only 115, all without a warning.
+- **A banned import** passes ruff 0.17.8 with a `banned-api` list and the rule's config. With
+  `TID251` added to `extend-select`, it is reported. `ban-relative-imports` (`TID252`) and
+  `banned-module-level-imports` (`TID253`) behave the same way.
+- **A `noqa: TRY004` on one raise** leaves the next one reported. `ignore = ["TRY004"]` hides both.
+- **`FURB162`'s fix** is unsafe: `--fix` skips it and `--unsafe-fixes` applies it. Given `None`, the
+  fixed code then raises `TypeError` instead of `AttributeError`, on 3.12 and 3.14.
 - **The rule loads** once, when `pyproject.toml` is read, and not for a `.txt`. No run tested the
   `*.py` pattern alone; it is unchanged from the old file.
 
 ### Choosing the ruff set
 
-Ruff 0.17.8 has 407 rules on by default. The `select` that most of the owner's repos share turns on
-178, and leaves out `PLW1510` (`subprocess.run` without `check`) and the default `ASYNC` rules. The
-rule's config turns on 426. What each extra adds:
+Ruff 0.17.8 has 407 rules on by default. The `select` that most of the owner's repos shared on
+2026-12-31, before the rollout, turned on 178, and left out `PLW1510` (`subprocess.run` without
+`check`) and the default `ASYNC` rules. The rule's config turns on 427. What each extra adds:
 
 | Extra | Why |
 |---|---|
@@ -195,7 +204,7 @@ rule's config turns on 426. What each extra adds:
 
 `I001`, `BLE001` and `RUF100` are defaults already. `I002` is not: a repo whose `select` had `I` loses
 it. `E`, `SIM` and `UP` would add style rules, among them the `SIM108` that the
-repos ignore, so they are left out.
+repos ignored then, so they are left out.
 
 On copies of eight of the owner's public repos, `extend-select` with these five gave 132 findings:
 
@@ -205,10 +214,14 @@ On copies of eight of the owner's public repos, `extend-select` with these five 
 | `FURB167` | 20 | keep. `re.I` becomes `re.IGNORECASE`, with a safe automatic fix |
 | `PLC0414` | 15 | keep. All in one test file that re-exports fixtures: a per-file ignore there |
 | `LOG015` | 8 | keep. Logging on the root logger is what the rule tells you not to do |
-| `TRY004` | 6 | **ignore.** Five check parsed outside data and one a syntax tree in a test. In each the content is wrong, not the caller's argument, so `ValueError` fits |
+| `TRY004` | 6 | keep. Five check parsed outside data and one a syntax tree in a test, where `ValueError` is defensible. Where outside data has a wrong type and a caller catches exactly `ValueError`, a `noqa` on that line |
 
 The three `F` rules, `RUF006`, `A003` and `B905` found nothing there. `RUF006` did find the lost task planted in the
 review task below; `A003` is kept for a trap it only partly sees.
+
+On 2026-12-31, ten public repos had merged the
+[rollout](https://github.com/guidodinello/claude-dotfiles/issues/215): six left `TRY004` on and
+four ignored it on `main`.
 
 ## Curating
 
@@ -291,7 +304,7 @@ What limits the comparison:
   stay because the failure is silent and loses data, or because no tool reports it, not because the
   runs showed a need.
 - The rule changed after the runs: `uvx pyright` became `uv run --with pyright`, which they prompted,
-  and the ruff config lost its version pin.
+  and the ruff config lost its version pin and, later, its `TRY004` ignore.
 
 ### Two trials on small tasks
 
@@ -330,7 +343,10 @@ memory instructions; one started without the isolation listed them all.
   [PEP 8](https://github.com/python/peps/blob/main/peps/pep-0008.rst) recommends absolute ones and
   accepts explicit relative ones. The rule says nothing: follow the project.
 - **`TypeError` or `ValueError`** for a wrong type in parsed data. `TRY004` follows the Python docs,
-  which are about arguments. The rule treats outside data as a value.
+  which are about arguments. `ValueError` is defensible for outside data too. The rule leaves the
+  check on. Where outside data has a wrong type and a caller catches exactly `ValueError`, switching
+  would break that caller, so the raise gets a `noqa` on its line. A project-wide `ignore` would also
+  hide raises that nobody catches.
 
 ## Not used
 
