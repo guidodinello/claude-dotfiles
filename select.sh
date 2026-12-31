@@ -150,3 +150,6 @@ done
 
 echo
 log_info "Done! Run ./select.sh again to add more items."
+if [[ "${SELECTED[*]}" == *rules/* ]]; then
+    log_info "The language rules rely on rules/code-principles.md: select it with them."
+fi

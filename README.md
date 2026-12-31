@@ -151,6 +151,8 @@ keep it safe:
 - **Only files the project already has are refreshed.** Adopting a new guideline
   stays a deliberate `cp`, so a Node repo never wakes up owning `php.md`, and a
   project's own skills (e.g. fitted's `feature-workflow`) are never pushed at.
+  A project with a language rule but no `rules/code-principles.md`, which holds
+  the design principles, gets a warning with the `cp` to run.
 - **Nothing is ever deleted**, so project-specific files living alongside the
   shared ones survive untouched. This is how a promoted skill can stay in both
   places: the repo copy is the source of truth, fitted's committed copy gets

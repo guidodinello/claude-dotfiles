@@ -12,6 +12,7 @@ apply to **every project on this machine with no per-project wiring**.
 
 | File | Loads when touching |
 |---|---|
+| `rules/code-principles.md` | any code file a language rule below covers (not manifests or `.sql`): the design principles, once |
 | `rules/docker.md` | `**/Dockerfile*`, `**/*.dockerfile`, `**/docker-compose*.{yml,yaml}`, `**/.dockerignore` |
 | `rules/ci.md` | `.github/workflows/**`, `**/.github/workflows/**` |
 | `rules/python.md` | `**/*.py`, `**/pyproject.toml` |

@@ -383,7 +383,7 @@ class SyncSettingsTest(ScriptCase):
 
 
 class SelectTest(ScriptCase):
-    def select(self, *picks: str) -> None:
+    def select(self, *picks: str) -> str:
         """Run select.sh with a stand-in fzf that picks exactly `picks`."""
         bin_dir = self.home / "bin"
         fake_fzf = self.write(
@@ -392,7 +392,7 @@ class SelectTest(ScriptCase):
         )
         fake_fzf.chmod(0o755)
         self.write(self.home / "picks.txt", "".join(f"{p}\n" for p in picks))
-        self.run_script("select.sh", path_prefix=bin_dir)
+        return self.run_script("select.sh", path_prefix=bin_dir).stdout
 
     def offered(self) -> list[str]:
         return (self.home / "offered.txt").read_text().split()
@@ -412,6 +412,13 @@ class SelectTest(ScriptCase):
         self.assertTrue((self.cfg / "rules" / "r.md").is_symlink())
         self.assertTrue((self.cfg / "skills" / "s" / "SKILL.md").is_symlink())
         self.assertFalse((self.cfg / "agents").exists())
+
+    def test_picking_a_rule_says_the_language_rules_need_the_shared_one(self):
+        self.write(self.src / "rules" / "javascript.md", "rule")
+        self.assertIn("rules/code-principles.md", self.select("rules/javascript.md"))
+
+    def test_picking_no_rule_says_nothing_about_the_shared_one(self):
+        self.assertNotIn("code-principles", self.select("skills/s"))
 
 
 class MoveIntoRepoTest(ScriptCase):
