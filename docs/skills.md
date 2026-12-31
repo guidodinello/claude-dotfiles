@@ -2,6 +2,8 @@
 
 Slash-command skills available in Claude Code via `/skill-name`.
 
+New skills built on research follow [How research-backed guidance is made](research-process.md).
+
 ## Default enablement (`skillOverrides`)
 
 Claude Code's skill picker (`Esc Esc` → Skills, or shown at session start) lets you toggle
