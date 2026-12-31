@@ -8,9 +8,9 @@ The reference behind [`.claude/rules/rust.md`](../../.claude/rules/rust.md), mad
 Read by coding agents whenever they touch a `.rs` file or a `Cargo.toml`, for an owner who is
 learning Rust and whose Rust is mostly Python extensions.
 
-**Compiled and checked 2026-12-31** for Rust 1.101.0 (edition 2024), PyO3 0.30.1 (needs Rust 1.85)
-and maturin 1.17.3. Agents that had not written the notes matched the claims against the raw text
-with `curl`. On the current rows: a first pass over 68 found 52 held and 16 said more than their source, none
+**Compiled and checked 2026-12-31** for Rust 1.101.0 (edition 2024), PyO3 0.30.1 (needs Rust 1.85),
+maturin 1.17.3 and uv 0.13.13. Agents that had not written the notes matched the claims against the raw text
+with `curl`. At the first compile, a first pass over 68 rows found 52 held and 16 said more than their source, none
 unsupported. Those 16 were reworded, and the reworded and added rows were checked again until all held.
 
 ## Questions
@@ -31,7 +31,7 @@ Added after the baseline, which left the crate on edition 2021: moving to the cu
 
 Each row says only what its source says. A directive that goes further has its own row, marked
 reasoned. Strength is for judgments; a blank is a documented fact. Rust, Cargo, Clippy, PyO3,
-maturin, thiserror and Python link to release tags; the rest link to their default branch.
+maturin, uv, thiserror and Python link to release tags; the rest link to their default branch.
 
 ### Errors
 
@@ -111,6 +111,7 @@ maturin, thiserror and Python link to release tags; the rest link to their defau
 | `unnecessary_wraps` flags private functions that only return `Ok` or `Some`; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/unnecessary_wraps.rs) | `[V]` |  |
 | `undocumented_unsafe_blocks` flags `unsafe` blocks and impls without `// SAFETY:`; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/undocumented_unsafe_blocks.rs) | `[V]` |  |
 | Turn those four on, and forbid `unsafe` until needed | reasoned: each catches a learner's mistake that no default reports | none | Weak |
+| A `forbid` lint can't be lowered by a later attribute: trying is an error, except `deny`, which is ignored | [rustc lint levels](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/rustc/src/lints/levels.md) | `[V]` |  |
 | `allow-unwrap-in-tests` permits `unwrap` in tests | [Clippy config](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/book/src/lint_configuration.md) | `[V]` |  |
 | A test fails when something in it panics | [Book 11.1](https://github.com/rust-lang/book/blob/main/src/ch11-01-writing-tests.md) | `[V]` |  |
 | Set `allow-unwrap-in-tests` | reasoned: a panic is how a test fails | none | Weak |
@@ -119,8 +120,6 @@ maturin, thiserror and Python link to release tags; the rest link to their defau
 | Pick from `pedantic` | reasoned: the README also offers the whole group, but a learner should get warnings worth fixing | none | Weak |
 | `#[expect]` takes a `reason` and warns when its lint no longer fires | [Reference](https://github.com/rust-lang/reference/blob/master/src/attributes/diagnostics.md) | `[V]` |  |
 | Clippy can flag `#[allow]` and suggest `#[expect]` | [Clippy `allow_attributes`](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/attrs/mod.rs) | `[V]` | Weak |
-| Follow the default style, which `rustfmt` takes from the Style Guide | [Style Guide](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/style-guide/src/README.md) | `[V]` | Weak |
-| A formatting tool's default settings typically give community-consistent formatting | [Style Guide](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/style-guide/src/README.md) | `[V]` | Weak |
 | `rustfmt --check` exits with 1 and prints the differences when code isn't formatted | [rustfmt](https://github.com/rust-lang/rustfmt/blob/main/README.md) | `[V]` |  |
 | `--locked` fails when `Cargo.lock` would change | [cargo test](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-test.md) | `[V]` |  |
 | `--all-targets` also checks tests, examples and benches | [cargo check](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-check.md) | `[V]` |  |
@@ -136,9 +135,13 @@ maturin, thiserror and Python link to release tags; the rest link to their defau
 | Move to edition 2024 | reasoned: current docs and examples assume it | none | Weak |
 | When in doubt, commit `Cargo.lock`, which records exact versions | [Cargo guide](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/guide/cargo-toml-vs-cargo-lock.md) | `[V]` | Weak |
 | `rust-version` makes Cargo report an unsupported toolchain clearly | [Cargo reference](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/reference/rust-version.md) | `[V]` |  |
+| With resolver 3, the default in edition 2024, the resolver prefers dependency versions whose Rust version fits yours | [Cargo resolver](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/reference/resolver.md) | `[V]` |  |
 | Set `rust-version` | reasoned: edition 2024 and new libraries raise the minimum toolchain | none | Weak |
-| `cargo deny check advisories` reports crates with security advisories | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/README.md) | `[V]` |  |
-| Run it in CI | reasoned: advisories appear after the code is written | none | Weak |
+| `cargo deny check advisories` reports crates with security advisories, from RustSec by default | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/README.md) | `[V]` |  |
+| By default an unmaintained advisory fails it only for a direct dependency of a workspace crate, and a yanked crate only warns | [config](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/cfg.md), [cfg.rs](https://github.com/EmbarkStudios/cargo-deny/blob/main/src/advisories/cfg.rs) | `[V]` |  |
+| Dependabot scans the default branch and alerts on new advisories and changed dependencies, for GitHub-reviewed advisories (and, on Enterprise Cloud, your enterprise's own) | [Dependabot alerts](https://github.com/github/docs/blob/main/content/code-security/concepts/supply-chain-security/dependabot-alerts.md) | `[V]` |  |
+| With `Cargo.lock`, Dependabot can find vulnerable direct and indirect dependencies | [Supported ecosystems](https://github.com/github/docs/blob/main/content/code-security/reference/supply-chain-security/dependency-graph-supported-package-ecosystems.md) | `[V]` |  |
+| Run it in CI unless Dependabot alerts are on | reasoned: either reports known vulnerabilities as they appear or on the next run | none | Weak |
 | In `unsafe` code you uphold contracts the compiler can't check | [Nomicon](https://github.com/rust-lang/nomicon/blob/master/src/safe-unsafe-meaning.md) | `[V]` |  |
 | Avoid `unsafe` unless no safe API can do the job | reasoned: every block is a place where the guarantee rests on you | none | Weak |
 | The standard library's policy: each `unsafe` block should have a `// SAFETY:` comment | [std dev guide](https://github.com/rust-lang/std-dev-guide/blob/master/src/policy/safety-comments.md) | `[V]` | Weak |
@@ -152,7 +155,11 @@ maturin, thiserror and Python link to release tags; the rest link to their defau
 | Write the current names | reasoned: older code and model answers use the old ones | none | Weak |
 | `extension-module` is deprecated: remove it and use maturin 1.9.4 or newer | [FAQ](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/faq.md) | `[V]` |  |
 | FFI glue translates and holds no logic | [MS M-FFI-TRANSLATES](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/ffi/M-FFI-TRANSLATES.md) | `[V]` | Analogy |
-| Keep the logic in plain Rust | reasoned: it can then be tested without Python | none | Weak |
+| Keep the logic in plain Rust | reasoned: Rust tests can then call it without conversions | none | Weak |
+| PyO3 takes `PYO3_PYTHON`, else the active virtualenv or Conda environment (neither if both are set), else `python` or `python3` | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md), [impl_.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/pyo3-build-config/src/impl_.rs) | `[V]` |  |
+| By default PyO3 links `libpython`; with no usable interpreter it still attempts stable ABI extension modules, with a warning | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md), [impl_.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/pyo3-build-config/src/impl_.rs) | `[V]` |  |
+| Since Rust 1.90, `x86_64-unknown-linux-gnu` links with LLD by default | [Rust 1.90.0](https://github.com/rust-lang/blog.rust-lang.org/blob/main/content/Rust-1.90.0.md) | `[V]` |  |
+| On Linux, set `LD_LIBRARY_PATH` to the Python's `LIBDIR` if the test binary can't load `libpython` | reasoned: the loader doesn't search a uv-managed Python; run below | none | Mixed |
 | Taking Rust library types as arguments incurs a conversion cost | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` |  |
 | For most PyO3 use the conversion cost of Rust types is worth paying | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` | Weak |
 | Pass a whole batch per call | reasoned: measured below: many small calls take longer than one | none | Weak |
@@ -167,6 +174,12 @@ maturin, thiserror and Python link to release tags; the rest link to their defau
 | A pure Rust project's `<module>.pyi` goes in the project root; maturin adds `py.typed` | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
 | Distributing type information takes `py.typed` and stubs or inline types | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
 | In a mixed project the stub goes in the Python package, and you add `py.typed` yourself | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
+| An sdist has the files of `cargo package`, and `include` with `format = "sdist"` adds others | [maturin distribution](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/distribution.md) | `[V]` |  |
+| maturin adds `pyproject.toml` and the Python sources to them | [source_distribution](https://github.com/PyO3/maturin/blob/v1.17.3/src/source_distribution/mod.rs) | `[V]` |  |
+| By default uv rebuilds a local project only when `pyproject.toml`, `setup.py` or `setup.cfg` changes, or `src` is added or removed; one named on the command line is always rebuilt | [uv caching](https://github.com/astral-sh/uv/blob/0.13.13/docs/concepts/cache.md) | `[V]` |  |
+| `tool.uv.cache-keys` replaces those defaults and takes globs | [uv caching](https://github.com/astral-sh/uv/blob/0.13.13/docs/concepts/cache.md) | `[V]` |  |
+| Relative `cache-keys` paths resolve from the folder of `pyproject.toml` | [cache_info.rs](https://github.com/astral-sh/uv/blob/0.13.13/crates/uv-cache-info/src/cache_info.rs) | `[V]` |  |
+| List the Rust sources and `Cargo.*` in it | reasoned: otherwise tests run the old binary | none | Weak |
 | `abi3` gives one wheel per platform for several versions; free-threaded Python can't load it; `abi3t` needs 3.15 | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md) | `[V]` |  |
 | Test both sides | reasoned: conversions and exceptions exist only at the boundary | none | Weak |
 | Fail the tests when the compiled module is missing | reasoned: a fallback behind `except ImportError` passes them with a broken build | none | Weak |
@@ -190,8 +203,34 @@ On macOS with the versions above:
 - The stub reaches the wheel from the folder of `pyproject.toml`, and is left out without a warning
   from a crate folder below it.
 - The rule loads for `.rs` and `Cargo.toml` and not for `.txt`.
+- sdists from four layouts, and a wheel built from each: a stub beside `pyproject.toml` stays when
+  the crate is there too, is lost when the crate is in a subfolder, and returns with the rule's
+  `include`. A mixed project keeps the stub in its Python package.
+- uv without `cache-keys` rebuilt after neither an `.rs` edit nor a `Cargo.toml` edit; with the
+  rule's line, after both.
+- With no Python on `PATH`, `cargo check`, `build`, `clippy` and `test` fail with "no Python 3.x
+  interpreter found", and `test` with `abi3` too. `uv run cargo test` used the project's 3.12, not
+  the system's 3.15.
+- With the crate in a subfolder, uv rebuilt after an edit only with the folder prefixed to
+  `Cargo.*` and `src`. Both inline tables in the rule parse with Python 3.12's `tomllib`.
+- With `rust-version = "1.102"`, Cargo 1.101 names it. Cargo 1.84 on an edition 2024 crate stops on
+  "feature `edition2024` is required"; on an edition 2021 crate it names the version.
+- Under `forbid`, a local `#[expect(unsafe_code)]` is error E0453; under `deny` it compiles.
 - Matching 300 short names: one call takes 162 µs, 300 calls of one name 227 µs (best runs, on a
   loaded machine).
+
+`uv run cargo test` in Linux containers (`rust:1.101-slim-bookworm` with no system Python, uv
+0.13.13, managed CPython 3.14.10; x86_64 emulated):
+
+| Tests | aarch64 | x86_64 |
+|---|---|---|
+| plain Rust only | `libpython` not found | pass: the binary doesn't depend on it |
+| plain Rust only, `-C linker-features=-lld` | not run | `libpython` not found |
+| one calls Python | `libpython` not found | `libpython` not found |
+
+`LD_LIBRARY_PATH` set to `LIBDIR` fixed every failure. An image with its own Python of the same
+minor version (`uv:python3.14-bookworm`) hid it: the binary loaded the image's `libpython`, and a
+managed 3.12 failed there. A system Python needs `python3-dev`, or linking fails.
 
 ## Curating
 
@@ -200,6 +239,11 @@ moving instead of cloning, `#[pyclass(frozen)]`. Cut because a lint reports it: 
 section, and a needless `PyResult` (`unnecessary_wraps`, in the `[lints]` table, private functions
 only). Cut: a second error example, for space, and `py.detach` in the example, which would have
 detached on tiny inputs.
+
+Dropped after the first use, to make room: keeping rustfmt's defaults, and the separate
+`Cargo.lock`, `unsafe` and `// SAFETY:` bullets, now in the CI line and the `[lints]` comments.
+Nothing enforces the defaults now: `cargo fmt --check` follows the project's own config. It is style
+only.
 
 Stayed although something else covers part of it:
 
@@ -228,6 +272,9 @@ the rule's few milliseconds. The run with the rule opened `rust.md` as a file be
 any `.rs` file, so it says nothing about the path trigger, which was tested on its own. Its Python
 tests could not run in that session; run afterwards, 26 passed, and the built wheel carried the stub.
 
+The first use on real code, [`scripts` #75](https://github.com/guidodinello/scripts/pull/75),
+reported five things the rule got wrong or left out.
+
 ## Disagreements
 
 - **Lint against `unwrap`.** The Book calls `unwrap` fine in examples, prototypes and tests; the lint
@@ -239,6 +286,11 @@ tests could not run in that session; run afterwards, 26 passed, and the built wh
   inner kind `enum` exposed: it can grow without breaking callers, and it is more code. A public
   `enum` is shorter and callers can match it, but a new variant can break them. The rule picks
   neither.
+- **Dependabot or `cargo deny`.** Dependabot needs no job, but it alerts on GitHub-reviewed
+  advisories and scans only the default branch, so a pull request is not checked. `cargo deny` runs on
+  every CI run, and also fails on an unmaintained direct dependency (its
+  [README](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/README.md) says any; the source says
+  direct) and warns on a yanked one, but says nothing between runs. The rule takes either.
 - **`unsafe` for speed.** Microsoft [also accepts it](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/correctness/M-UNSAFE.md), after
   benchmarking. The rule does not: a hot loop may stay slower, and the owner can't yet review the
   alternative.
@@ -265,9 +317,26 @@ tests could not run in that session; run afterwards, 26 passed, and the built wh
 - Not covered: async, threads inside Rust, traits and generics, macros, FFI other than PyO3, profiling.
 - Most judgments rest on one source, and the reasoned ones on none, where the process page asks for
   two. None has an outcome measurement behind it.
+- The Linux runs used containers only: no desktop distribution, no Windows, and a system Python
+  on Debian only.
 - No source found for batching calls; PyO3's performance guide says nothing about it.
 - One baseline and one rerun, one model, one crate. A rule cut because the baseline got it right may
   still be needed by a weaker model or a bigger task.
+
+## Refresh log
+
+**2026-12-31**, because the first use found gaps. Every source loaded. An agent that had not written
+the notes checked 13 new source claims: 9 held and 4 said more than their source. The reworded and
+added rows were checked again, and all held.
+
+| Rule | Old | New |
+|---|---|---|
+| uv | no rule | set `cache-keys` |
+| `.pyi` stub | beside `pyproject.toml` | also `include` it when the crate is in a subfolder |
+| advisories | `cargo deny` in CI | unless Dependabot alerts are on |
+| plain Rust | testable without Python | Clippy and `cargo test` need one; on Linux maybe `LD_LIBRARY_PATH` |
+| `rust-version` | an older toolchain says why it fails | unless its Cargo can't read the edition |
+| needing `unsafe` | remove the `forbid` line | `deny` plus a local `#[expect]` |
 
 ## Look again
 

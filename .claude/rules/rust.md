@@ -11,8 +11,7 @@ paths:
 
 # Rust — Agent Code Guidelines
 
-Rust-specific rules only.
-Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17.
+Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17, uv 0.13.
 
 ## Errors
 
@@ -72,8 +71,7 @@ pub enum Order {
 
 Write and review tests with the `/write-tests` skill.
 
-- **Put unit tests in the file** (`#[cfg(test)] mod tests`) and public-API tests
-  in `tests/`: the second kind sees only what users see.
+- **Unit tests go in `#[cfg(test)] mod tests`; `tests/` is for the public API.**
 - **Give public functions a `///` example that asserts:** `cargo test` runs it,
   so the docs can't silently go stale.
 - **Use `?` in those examples, not `unwrap`,** ending with a hidden
@@ -85,23 +83,21 @@ Write and review tests with the `/write-tests` skill.
 
 ```toml
 [lints.rust]
-unsafe_code = "forbid"          # remove only if the crate needs `unsafe`
+unsafe_code = "forbid"          # no safe way? "deny" + `#[expect(unsafe_code, reason = "…")]`
 
 [lints.clippy]
 unwrap_used = "warn"            # say why it can't fail, with `expect`
 needless_pass_by_value = "warn" # owned argument that is only read
 unnecessary_wraps = "warn"      # private fn whose `Result` is never `Err`
-undocumented_unsafe_blocks = "warn"
+undocumented_unsafe_blocks = "warn" # each block says why, in `// SAFETY:`
 ```
 
-- **Add `allow-unwrap-in-tests = true` to `clippy.toml`:** a panic is how a test
-  fails.
+- **Add `allow-unwrap-in-tests = true` to `clippy.toml`:** tests fail by panic.
 - **Never enable `restriction` as a whole** (its lints can contradict each
   other), and pick from `pedantic`: some of it fires on good code.
 - **Silence a lint with `#[expect(lint, reason = "…")]`, not `#[allow]`:** it
   warns once the exception is no longer needed.
-- **Keep rustfmt's defaults:** every Rust project then reads alike.
-- **Run these three in CI;** `--locked` fails if `Cargo.lock` is out of date:
+- **Commit `Cargo.lock` and run these in CI;** `--locked` fails if it is stale:
 
 ```sh
 cargo fmt --check
@@ -109,19 +105,15 @@ CARGO_BUILD_WARNINGS=deny cargo clippy --all-targets --locked  # Cargo 1.97+
 cargo test --locked
 ```
 
-## Dependencies and `unsafe`
+## Dependencies
 
 - **Move to edition 2024:** run `cargo fix --edition` first, then set
   `edition = "2024"`. Edition changes only reach crates that opt in.
-- **Commit `Cargo.lock`:** CI and your machine then build the same versions.
-- **Set `rust-version` in `[package]`:** an older toolchain then says why it
-  fails.
-- **Run `cargo deny check advisories` in CI:** it reports dependencies with
-  known vulnerabilities.
-- **Avoid `unsafe`** unless no safe API can do the job: inside it, you uphold
-  what the compiler can't check.
-- **Give each `unsafe` block a `// SAFETY:` comment:** reviewers can only check
-  a reason that is written down.
+- **Set `rust-version`, the oldest Rust you support:** Cargo prefers dependency
+  versions that fit it (edition 2024 default), and an older toolchain is told
+  the version it needs, unless its Cargo can't read your edition at all.
+- **Run `cargo deny check advisories` in CI,** unless Dependabot alerts are on:
+  either one reports dependencies with known vulnerabilities.
 
 ## Python extensions (PyO3)
 
@@ -133,8 +125,10 @@ Write the current names; older code and model memory use the old ones.
 | `.downcast()`, `GILOnceCell` | `.cast()`, `PyOnceLock` |
 | `extension-module` feature | remove it (maturin 1.9.4 or newer) |
 
-- **Keep logic in plain Rust; `#[pyfunction]` only converts and calls:** the
-  logic is then testable without Python.
+- **Keep logic in plain Rust; `#[pyfunction]` only converts and calls:** Rust
+  tests then cover it. Clippy and `cargo test` both need a Python, so set one up
+  in CI (`uv run` hands Cargo the project's). On Linux, if the test binary can't
+  load `libpython`, set `LD_LIBRARY_PATH` to that Python's `sysconfig` `LIBDIR`.
 - **Take Rust types and a whole batch per call:** arguments are converted, and
   many small calls take longer than one large one.
 - **Turn errors into exceptions** with `impl From<MyError> for PyErr`: a panic
@@ -147,7 +141,13 @@ Write the current names; older code and model memory use the old ones.
   or methods:** read the callers first, since `a, b = result` can break.
 - **Ship a `<module>.pyi` stub** for type checkers. Pure Rust project: put it
   next to `pyproject.toml`, or the wheel omits it (maturin adds `py.typed`).
+  Crate in a subfolder: the sdist omits it unless `[tool.maturin]` has
+  `include = [{ path = "<module>.pyi", format = "sdist" }]`.
   Mixed project: put it in the Python package and add `py.typed` yourself.
+- **With uv, set `cache-keys` under `[tool.uv]`:** by default a `.rs` edit
+  rebuilds nothing, so `uv run pytest` tests the old binary. Replace that with
+  `[{ file = "pyproject.toml" }, { file = "Cargo.*" }, { file = "src/**/*.rs" }]`
+  (crate in a subfolder: prefix its folder to `Cargo.*` and `src`).
 - **`abi3-pyXY` gives one wheel per platform,** but free-threaded Python can't
   load it (`abi3t` needs 3.15).
 - **Test both sides:** `cargo test` for logic, then `maturin develop` and
@@ -171,7 +171,7 @@ impl From<ZeroLength> for PyErr {
     }
 }
 
-/// Plain Rust, so `cargo test` reaches it without Python.
+/// Plain Rust, so `cargo test` reaches it directly.
 /// ```
 /// let words = ["alpha".to_string(), "be".to_string()];
 /// assert_eq!(wordstats::count_long(&words, 5)?, 1);
