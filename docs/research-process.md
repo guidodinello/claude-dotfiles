@@ -20,14 +20,13 @@ result. Don't judge it yet: a beginner can't see what is wrong before reading.
 
 ## 3. Survey the field
 
-Wide and shallow, so the field says what matters: tables of contents of the main sources, what
-linters check, what experts warn about, what changed lately. Note the topics that several sources
-stress, above all the ones you didn't expect.
+Wide and shallow: tables of contents of the main sources, what linters check, what experts warn
+about, what changed lately. Note the topics that several sources stress, above all the ones you
+didn't expect.
 
 ## 4. Write the questions
 
-They come out of the survey and stay open: reading adds, changes and drops them. Nothing is dropped
-for not matching one; dropping happens only in step 7.
+They come from the survey and stay open. Nothing is dropped for not matching one before step 7.
 
 ## 5. Read the sources in depth
 
@@ -35,14 +34,15 @@ Write the list before reading: each URL and what to take from it. In order of au
 official docs for the exact version in use; the changelog and source code, which settle it when the
 docs lag; peer-reviewed papers and maintainers' books; guides from large organisations; practitioner
 posts. A search snippet is a lead, not evidence. You need one primary source for what a tool does,
-and two independent ones for a judgment call. Stop when a new source changes no rule.
+and two independent ones for a judgment call, or say so under Known gaps. Stop when a new source
+changes no rule.
 
 ## 6. Take notes, then have them checked
 
 Note one claim at a time, with its URL. The check is done by someone who didn't write the notes: a
 fresh session or agent that gets the claims and the URLs, not your reasoning. It fetches each
-source's raw text with `curl`, string-matches every quote and number, and downgrades what fails. A
-tool that summarises pages paraphrases them, so its output doesn't pass.
+source's raw text with `curl`, string-matches quotes and numbers, asks whether the source says as
+much as the claim, and downgrades what fails. A summarising tool's output doesn't pass.
 
 - A number keeps its denominator and its source.
 - Code examples are compiled or run.
@@ -56,7 +56,7 @@ tool that summarises pages paraphrases them, so its output doesn't pass.
 | Is it from anything else: a snippet, a summary, a secondary page? | `[S]` | Paraphrase only. |
 
 A claim that fails its check is corrected to what the source says, moved to the tag that now fits,
-or removed.
+or removed. A judgment no source states gets no tag: write "reasoned", why, and a strength.
 
 ## 7. Curate
 
