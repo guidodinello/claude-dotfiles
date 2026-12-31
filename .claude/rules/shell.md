@@ -31,12 +31,8 @@ never go into an interactive rc file.
 - **Explicit is better than implicit** — no magic, no hidden state, no
   surprising side-effects. If a line does something non-obvious, a comment
   should say so.
-- **Simple is better than complex** — shell rewards small, composable
-  scripts far more than it rewards clever one-liners.
 - **Readability counts** — code is read far more often than it is written.
   Optimise for the reader.
-- **Errors should never pass silently** — fail loudly and early. Don't let
-  a failed command continue as if nothing happened.
 - **When not to write shell.** Google's Shell Style Guide is explicit here:
   *"Shell should only be used for small utilities or simple wrapper
   scripts"* — and *"if you are writing a script that is more than 100 lines
@@ -44,101 +40,6 @@ never go into an interactive rc file.
   rewrite it in a more structured language now."* The test: once a script
   needs real data structures, error types, or a test suite, it has outgrown
   the language.
-
----
-
-## Software engineering principles
-
-### YAGNI — You Aren't Gonna Need It
-
-Don't add flags, config files, or option parsing for hypothetical future
-use. Build what the task actually needs. If the requirement arrives later,
-add it then.
-
-```bash
-# Bad — parameterised "for future flexibility" nobody has asked for
-sync() {
-  local mode="${1:-full}" dry_run="${2:-false}" verbose="${3:-false}"
-  ...
-}
-
-# Good — add parameters when there's an actual reason to vary them
-sync() {
-  local mode="${1:-full}"
-  ...
-}
-```
-
-### DRY — Don't Repeat Yourself (but don't over-apply it)
-
-Duplicate code is a maintenance hazard. Extract a shared function — but only
-once you see the same thing repeated at least three times and are confident
-the repetition isn't coincidental.
-
-### SSOT — Single Source of Truth
-
-Every piece of knowledge — a path, a version pin, a list of targets — should
-have exactly one authoritative definition.
-
-```bash
-# Bad — the same directory list appears in two places and will drift
-for d in api web worker; do lint "$d"; done
-for d in api web worker; do test "$d"; done
-
-# Good — one definition; everything derives from it
-targets=(api web worker)
-for d in "${targets[@]}"; do lint "$d"; done
-for d in "${targets[@]}"; do test "$d"; done
-```
-
-The test: if renaming or removing one thing requires finding and updating a
-second place, you have two sources of truth.
-
-### KISS — Keep It Simple
-
-Prefer a flat script over nested functions calling functions. Prefer a
-readable `if` chain over a dense one-liner built from pipes and flags.
-Each layer of indirection has a cost in a language with weak tooling
-support for tracing it.
-
-### Single responsibility
-
-Each function should do one thing. If a function's name needs "and",
-consider splitting it.
-
-```bash
-# Bad — the name has to say "and", revealing two responsibilities
-validate_and_deploy() { ... }
-
-# Good — each function has one job and a name that fits it exactly
-validate() { ... }
-deploy() { ... }
-```
-
-### Locality of Behavior
-
-Code that changes together should live together. Define a variable near the
-code that uses it, not in a shared "config" block at the top that has grown
-to hold everything.
-
-The test: if understanding one behavior requires opening more than two
-files, the behavior has too much distance.
-
-### Fail fast
-
-Validate arguments and required environment at the top of the script.
-Inside the script, let an unexpected failure stop execution rather than
-limping on with a partially-failed state.
-
-```bash
-# Bad — continues with an empty $target and silently does nothing useful
-target="${1}"
-rsync -a "$src/" "$target/"
-
-# Good — caller learns about the problem immediately
-target="${1:?usage: $0 <target>}"
-rsync -a "$src/" "$target/"
-```
 
 ---
 
@@ -183,6 +84,22 @@ hook must always exit 0 and never block Claude, and hooks live under
 bare `set -e` for that reason — errors are handled explicitly and the
 script always returns 0 at the end, following the pattern in
 `.claude/hooks/auto-format.sh`.
+
+---
+
+## Arguments
+
+Check arguments and required environment at the top of the script:
+
+```bash
+# Bad — continues with an empty $target and silently does nothing useful
+target="${1}"
+rsync -a "$src/" "$target/"
+
+# Good — caller learns about the problem immediately
+target="${1:?usage: $0 <target>}"
+rsync -a "$src/" "$target/"
+```
 
 ---
 
@@ -296,9 +213,21 @@ opts=(-rlpc --existing)
 rsync "${opts[@]}" "$src" "$dst"
 ```
 
+A list that several loops read is one array, not a list typed out in each:
+
+```bash
+targets=(api web worker)
+for d in "${targets[@]}"; do lint "$d"; done
+for d in "${targets[@]}"; do test "$d"; done
+```
+
 ---
 
 ## Functions and scope
+
+Prefer a flat script over functions that call functions, and a readable `if`
+chain over a dense one-liner of pipes and flags: shell has little tooling to
+trace either.
 
 Declare every function-local variable with `local` — without it, a variable
 leaks into global scope and can silently shadow or be shadowed by a

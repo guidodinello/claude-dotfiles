@@ -37,119 +37,11 @@ load-bearing principles:
 - **Explicit over magic** — Laravel offers a lot of magic; prefer the explicit
   form when the magic hides where behavior comes from. A reader should not have
   to know framework internals to follow the flow.
-- **Fail loud, fail early** — validate at the boundary, throw specific
-  exceptions, never swallow. A silent wrong answer is worse than a crash.
 - **Thin framework layer, rich domain** — controllers and requests translate
   HTTP to domain calls and back. Business rules live in the domain, where they
   can be tested without HTTP.
 - **Readability counts** — code is read far more than written. Optimise for the
   next reader, who is usually you in three months.
-
----
-
-## Software engineering principles
-
-### YAGNI — You Aren't Gonna Need It
-
-Don't add parameters, abstractions, or config for hypothetical future needs.
-Build what the task requires; add the rest when a real requirement arrives.
-
-```php
-// Bad — parameterised "for future flexibility", every caller passes the defaults
-public function send(string $to, ?string $cc = null, ?string $bcc = null, array $headers = [], bool $queue = false): void
-
-// Good — add parameters when there's an actual reason to vary them
-public function send(string $to): void
-```
-
-### DRY — Don't Repeat Yourself (but don't over-apply it)
-
-Duplicated logic is a maintenance hazard — extract it once you've seen the same
-thing three times and are confident the repetition isn't coincidental. Premature
-abstraction (a base class two subclasses share, a trait used once) is worse than
-a little duplication.
-
-### SSOT — Single Source of Truth
-
-Every constant, schema, or business rule has exactly one authoritative
-definition; everything else derives from it. Violations show up as drift — two
-places that should agree but don't.
-
-```php
-// Bad — the valid statuses are defined twice; the array and the enum can drift
-const STATUSES = ['pending', 'confirmed', 'cancelled'];
-enum Status: string { case Pending = 'pending'; case Confirmed = 'confirmed'; case Cancelled = 'cancelled'; }
-
-// Good — one definition; derive the rest
-enum Status: string
-{
-    case Pending = 'pending';
-    case Confirmed = 'confirmed';
-    case Cancelled = 'cancelled';
-
-    /** @return list<string> */
-    public static function values(): array
-    {
-        return array_column(self::cases(), 'value');
-    }
-}
-```
-
-### KISS — Keep It Simple
-
-Prefer a function over a class, a class over a hierarchy, a hierarchy over a
-framework abstraction. Each layer of indirection has a cost; make sure it earns
-it. If you can't explain what a class does without the words "manager",
-"handler", or "helper", it probably shouldn't be a class.
-
-### Single responsibility
-
-A class or method should do one thing. If a method name needs "and", split it.
-If a class has methods that share no state, it's probably several things wearing
-one name.
-
-```php
-// Bad — the name has to say "and", revealing two responsibilities
-public function validateAndStoreUser(UserDto $dto): User
-
-// Good — each method has one job and a name that fits it exactly
-public function validate(UserDto $dto): void
-public function store(UserDto $dto): User
-```
-
-### Locality of Behavior
-
-Code that changes together lives together. A reader should understand a behavior
-from one place, not by chasing references across the tree.
-
-- Keep a request's validation rules and its `toDto()` in the same request class.
-- Keep field-name constants on the request/model that owns them, not a global
-  constants file.
-- Keep a private rule-check method next to the `execute()` that calls it.
-
-The test: if understanding one behavior needs more than two files open, it has
-too much distance.
-
-### Fail fast
-
-Validate inputs at the boundary (form requests, external API responses, file
-I/O). Inside the domain, trust your own invariants and let an unexpected state
-throw immediately rather than propagate a wrong value.
-
-```php
-// Bad — silently coerces a missing relation into a wrong result
-public function externalId(Lab $lab): string
-{
-    return $lab->external_id ?? '';
-}
-
-// Good — the caller learns about the problem immediately
-public function externalId(Lab $lab): string
-{
-    return $lab->external_id
-        ?? throw new UnprocessableEntityHttpException('Lab has no external id.');
-}
-```
 
 ---
 
@@ -278,10 +170,19 @@ enum AppointmentStatus: string
     {
         return $this === self::Confirmed;
     }
+
+    /** @return list<string> */
+    public static function values(): array
+    {
+        return array_column(self::cases(), 'value');
+    }
 }
 
 if ($appointment->status === AppointmentStatus::Confirmed) { ... }
 ```
+
+Where the raw values are needed (a validation message, a query), derive them
+from the cases, as `values()` does, rather than keeping a second array.
 
 Pass the **case** itself where an API accepts a `BackedEnum` — don't reach for
 `->value` unless the signature demands a string. Many framework and package APIs
@@ -331,6 +232,23 @@ public function find(int $id): ?Lab
 public function find(int $id): Lab
 {
     return Lab::findOrFail($id);
+}
+```
+
+A missing value is not an empty one: throw rather than return a placeholder.
+
+```php
+// Bad — silently coerces a missing relation into a wrong result
+public function externalId(Lab $lab): string
+{
+    return $lab->external_id ?? '';
+}
+
+// Good — the caller learns about the problem immediately
+public function externalId(Lab $lab): string
+{
+    return $lab->external_id
+        ?? throw new UnprocessableEntityHttpException('Lab has no external id.');
 }
 ```
 

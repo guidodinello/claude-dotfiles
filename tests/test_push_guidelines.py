@@ -264,6 +264,52 @@ class PushGuidelinesCase(unittest.TestCase):
         self.assertIn("nothing to push", result.stdout)
         self.assertEqual(snapshot(bare), {})
 
+    # -- the shared principles rule --------------------------------------------
+
+    def with_shared_rule(self) -> str:
+        """Add code-principles.md to the source; return the warning's cp command."""
+        source = self.write(
+            self.dotfiles / ".claude/rules/code-principles.md", "principles\n"
+        )
+        return f'cp "{source}" "{self.proj}/.claude/rules/"'
+
+    def test_warns_when_a_language_rule_lacks_the_shared_principles(self):
+        command = self.with_shared_rule()
+        (self.proj / ".claude/rules/php.md").unlink()
+        for language in ("javascript", "php", "python", "rust", "shell"):
+            rule = self.write(self.proj / f".claude/rules/{language}.md", "old\n")
+            for args in ((), ("--apply",)):
+                with self.subTest(language=language, args=args):
+                    result = self.run_script(*args)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(command, result.stdout)
+            rule.unlink()
+
+    def test_apply_does_not_create_the_shared_principles(self):
+        self.with_shared_rule()
+        self.run_script("--apply")
+        self.assertFalse((self.proj / ".claude/rules/code-principles.md").exists())
+
+    def test_the_warning_is_not_a_change_that_apply_would_make(self):
+        command = self.with_shared_rule()
+        self.run_script("--apply")
+        result = self.run_script()
+        self.assertIn(command, result.stdout)
+        self.assertIn("Everything already in sync", result.stdout)
+
+    def test_no_warning_once_the_project_has_the_shared_principles(self):
+        self.with_shared_rule()
+        self.write(self.proj / ".claude/rules/code-principles.md", "principles\n")
+        result = self.run_script()
+        self.assertNotIn("code-principles.md", result.stdout)
+
+    def test_no_warning_for_a_project_without_a_language_rule(self):
+        self.with_shared_rule()
+        (self.proj / ".claude/rules/php.md").unlink()
+        self.write(self.proj / ".claude/rules/docker.md", "docker\n")
+        result = self.run_script()
+        self.assertNotIn("code-principles.md", result.stdout)
+
     # -- arguments -------------------------------------------------------------
 
     def test_unknown_argument_fails_without_writing(self):

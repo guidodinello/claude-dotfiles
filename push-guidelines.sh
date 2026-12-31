@@ -27,6 +27,10 @@
 # are never pushed at. Nothing is ever deleted, so project-specific files (e.g.
 # ci-fitted.md) are safe.
 #
+# One exception to the silence about missing files: the language rules leave the
+# design principles to rules/code-principles.md, so a project with one of them
+# and not that file gets a warning with the `cp` to run. It is still not created.
+#
 # Migrating an existing opt-in: if a project committed a file under the old
 # .claude/guidelines/<name>.md location before it moved to .claude/rules/
 # here, this script won't move it for you — --existing only refreshes files
@@ -61,7 +65,8 @@ Usage: ./push-guidelines.sh [project-dir] [--apply]
 Pushes this repo's .claude/rules/, .claude/guidelines/, and .claude/skills/
 into every project that already keeps a committed copy of any of them.
 Refreshes only files the project already has; never creates new ones, never
-deletes.
+deletes. Warns when a project has a language rule but not code-principles.md,
+which it relies on.
 
 Arguments:
   project-dir  Push to just this project. Defaults to every opted-in project
@@ -129,6 +134,26 @@ if [ ${#targets[@]} -eq 0 ]; then
   exit 0
 fi
 
+# The rules that lean on rules/code-principles.md for the design principles.
+LANGUAGE_RULES=(javascript php python rust shell)
+SHARED_RULE="${DOTFILES_DIR}/.claude/rules/code-principles.md"
+
+# --existing never brings a new file, so a project that vendors a language rule
+# has to be told to copy the shared one.
+warn_missing_shared_rule() {
+  local root="$1" language
+  if [ ! -f "$SHARED_RULE" ] || [ -f "${root}/.claude/rules/code-principles.md" ]; then
+    return 0
+  fi
+  for language in "${LANGUAGE_RULES[@]}"; do
+    if [ -f "${root}/.claude/rules/${language}.md" ]; then
+      log_warn "$(basename "$root") has ${language}.md but not code-principles.md, which holds the design principles. To add it:"
+      echo "    cp \"${SHARED_RULE}\" \"${root}/.claude/rules/\""
+      return 0
+    fi
+  done
+}
+
 # ── Push ─────────────────────────────────────────────────────────────────────
 # -c and "no -t" are a matched pair — changing either alone makes every run
 # report spurious drift. Both verified against fitted's (identical) copies:
@@ -178,6 +203,9 @@ for target in "${targets[@]}"; do
     echo "$out" | sed 's/^/    /'
   else
     log_info "$label — up to date"
+  fi
+  if [ "$sub" = rules ]; then
+    warn_missing_shared_rule "$root"
   fi
 done
 

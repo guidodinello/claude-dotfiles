@@ -33,132 +33,11 @@ bottom when adopting it in a new project.
 - **Explicit is better than implicit** — no magic, no hidden coercion, no
   surprising mutation. If a function does something non-obvious, a name or
   comment should say so.
-- **Simple is better than clever** — the right solution is usually the least
-  code that correctly solves the problem, not the most flexible abstraction.
 - **Readability counts** — code is read far more often than it is written.
   Optimise for the reader, not for the fewest keystrokes.
-- **Errors should never pass silently** — fail loudly and early. Don't swallow
-  a rejection or return `undefined` where an error is the right answer.
 - **Most formatting is not a judgment call here** — ESLint/Prettier or Biome
   own layout, quote style, and semicolons. This file covers what tooling
   can't enforce: module boundaries, error handling, dependency discipline.
-
----
-
-## Software engineering principles
-
-### YAGNI — You Aren't Gonna Need It
-
-Don't add props, config options, or abstraction layers for hypothetical future
-requirements. Build what the task actually needs. If the requirement arrives
-later, add it then.
-
-```ts
-// Bad — parameterised "for future flexibility"
-function train(optimizer = "adam", scheduler?: string, warmupSteps = 0, gradClip?: number) {}
-
-// Good — add parameters when there's an actual reason to vary them
-function train(lr = 3e-4) {}
-```
-
-### DRY — Don't Repeat Yourself (but don't over-apply it)
-
-Duplicate code is a maintenance hazard. Extract shared logic — but only once
-you see the same thing repeated at least three times and are confident the
-repetition isn't coincidental. Premature abstraction is worse than
-duplication.
-
-### SSOT — Single Source of Truth
-
-Every piece of knowledge — a constant, a shape, a business rule — should have
-exactly one authoritative definition. Everything else derives from or
-references that definition; nothing duplicates it.
-
-```ts
-// Bad — the valid states are defined twice; the union and the array can drift
-const VALID_STATUSES = ["pending", "active", "closed"];
-type Status = "pending" | "active" | "closed";
-
-function isValid(s: string): s is Status {
-  return VALID_STATUSES.includes(s); // duplicates knowledge already in Status
-}
-
-// Good — one definition; the type and the runtime check both derive from it
-const STATUS_VALUES = ["pending", "active", "closed"] as const;
-type Status = (typeof STATUS_VALUES)[number];
-const STATUSES: ReadonlySet<string> = new Set(STATUS_VALUES);
-
-function isValid(s: string): s is Status {
-  return STATUSES.has(s); // no cast — Set<string>.has(string) needs none
-}
-```
-
-The test: if renaming or removing one thing requires finding and updating a
-second place, you have two sources of truth.
-
-### KISS — Keep It Simple
-
-Prefer a plain function over a class. Prefer a class over a framework. Each
-layer of indirection has a cost; make sure it earns it.
-
-Jack Diederich's rule (originally aimed at Python, but it travels): *if you
-can't explain what the class does without using the word "manager",
-"handler", or "helper" — it probably shouldn't be a class.*
-
-### Single responsibility
-
-Functions and components should do one thing. If a function's name needs
-"and", split it. If a component has state that isn't related to what it
-renders, split it.
-
-The naming test: if you can't find a single, precise name that covers
-everything a function does, it's doing too much.
-
-```ts
-// Bad — the name has to say "and", revealing two responsibilities
-function validateAndSaveUser(user: User): void {}
-
-// Good — each function has one job and a name that fits it exactly
-function validateUser(user: User): void {}
-function saveUser(user: User): void {}
-```
-
-### Locality of Behavior
-
-Code that changes together should live together. A reader should be able to
-understand a behavior by reading one place, not by chasing references across
-files.
-
-- Define constants near the code that uses them — not in a shared
-  `constants.ts` that becomes a catch-all.
-- Keep a validator next to the shape it validates.
-- Keep a helper function adjacent to its only caller rather than hoisting it
-  to a `utils/` module it doesn't belong in.
-- Component-local state and styles belong next to the component, not
-  scattered across a shared store or stylesheet.
-
-The test: if understanding one behavior requires opening more than two files,
-the behavior has too much distance.
-
-### Fail fast
-
-Validate inputs at the boundary (user input, API responses, `JSON.parse`,
-`localStorage`). Inside the system, trust your own invariants and let
-unexpected states throw immediately rather than propagating silently.
-
-```ts
-// Bad — silently returns a wrong result
-function divide(a: number, b: number): number {
-  if (b === 0) return 0;
-  return a / b;
-}
-
-// Good — caller learns about the problem immediately
-function divide(a: number, b: number): number {
-  if (b === 0) throw new Error(`divide: b must be non-zero, got ${b}`);
-  return a / b;
-}
-```
 
 ---
 
@@ -233,6 +112,19 @@ function parse(input: any): any {
 // Good — unknown forces the caller to narrow before using the value
 function parse(input: string): unknown {
   return JSON.parse(input);
+}
+```
+
+When the values of a union are also needed at runtime, derive the type and the
+check from one `as const` array, so they can't drift:
+
+```ts
+const STATUS_VALUES = ["pending", "active", "closed"] as const;
+type Status = (typeof STATUS_VALUES)[number];
+const STATUSES: ReadonlySet<string> = new Set(STATUS_VALUES);
+
+function isValid(s: string): s is Status {
+  return STATUSES.has(s); // no cast — Set<string>.has(string) needs none
 }
 ```
 
@@ -475,6 +367,14 @@ are genuinely coupled.
 
 ---
 
+## Components
+
+Split a component that holds state unrelated to what it renders. Keep
+component-local state and styles next to the component, not in a shared store
+or stylesheet.
+
+---
+
 ## Code smells to avoid
 
 These patterns are warning signs that the design needs rethinking:
@@ -512,10 +412,6 @@ These patterns are warning signs that the design needs rethinking:
 
 - **Deeply nested ternaries** — if a conditional expression needs more than
   one level of nesting to read, an `if`/`else` or a lookup table is clearer.
-
-- **Classes with no shared state** — if every method could be a free
-  function, it probably should be. (See: Jack Diederich, *Stop Writing
-  Classes*.)
 
 ---
 

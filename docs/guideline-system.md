@@ -106,7 +106,8 @@ easiest thing to get wrong.
   owned by this repo. Without this, `php.md` would land in a Node repo. Corollary: a
   brand-new rule never reaches a Model B repo on its own — seed it with a manual `cp`
   once (as done for `javascript.md` → `fitted`), and this script keeps it current from
-  then on. Skills work the same way: the shared `code-review` skill stays in sync with
+  then on. A language rule relies on `code-principles.md` for the design principles, so the
+  script warns, with the `cp` to run, when a project has the first and not the second. Skills work the same way: the shared `code-review` skill stays in sync with
   the repo master, while fitted's own project-specific skills are never pushed at.
 - **no `--delete`** — project-specific files sitting in the same directory survive.
 - **`-c`, and deliberately no `-t`** — these are a matched pair. `-t` would make
