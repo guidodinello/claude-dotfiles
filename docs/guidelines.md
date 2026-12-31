@@ -19,6 +19,7 @@ apply to **every project on this machine with no per-project wiring**.
 | `rules/database.md` | `**/alembic/**`, `**/migrations/**`, `**/*.sql` |
 | `rules/javascript.md` | `**/*.{js,mjs,cjs,jsx,ts,tsx}`, `**/package.json`, `**/tsconfig*.json` |
 | `rules/shell.md` | `**/*.sh`, `**/*.bash` |
+| `rules/rust.md` | `**/*.rs`, `**/Cargo.toml` |
 
 **This is the default home for a new guideline.** Something that only matters when editing
 a certain kind of file shouldn't consume context in every unrelated session.

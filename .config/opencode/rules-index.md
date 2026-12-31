@@ -23,6 +23,7 @@ one of these files, follow any file references it contains recursively.
 | PHP | `~/.claude/rules/php.md` | `**/*.php`, `**/composer.json` | Writing or reviewing PHP/Laravel code, tests, or Composer config |
 | Python | `~/.claude/rules/python.md` | `**/*.py`, `**/pyproject.toml` | Writing or reviewing Python code or `pyproject.toml` |
 | Shell | `~/.claude/rules/shell.md` | `**/*.sh`, `**/*.bash` | Writing or reviewing shell scripts |
+| Rust | `~/.claude/rules/rust.md` | `**/*.rs`, `**/Cargo.toml` | Writing or reviewing Rust code, `Cargo.toml`, or a PyO3 extension |
 
 The `~/.claude/rules/` paths above are symlinks deployed by `sync.sh` and
 resolve on any machine with the dotfiles installed.
