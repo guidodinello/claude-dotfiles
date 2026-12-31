@@ -32,10 +32,11 @@ project's own structure says otherwise, follow that.
 - **Give each fact one home (single source of truth).** A business rule, a list
   of valid values, a schema: define it once and derive the rest, from the second
   copy on. Sign: renaming one thing means remembering to edit another.
-- **Extract look-alike code at the third real repeat (DRY).** Real means the
-  copies would change together, for the same reason. Sign you extracted too
-  early: the shared function keeps gaining flags for each caller. Then inline it
-  back.
+- **Extract look-alike code at the third real repeat (DRY).** A copied rule or
+  value falls under the principle above; this one is about code that looks
+  alike. Real means the copies would change together, for the same reason. Sign
+  the abstraction is wrong: the shared function keeps gaining flags for each
+  caller. Then inline it back.
   *Leave alone* two rules that match by chance, and inputs repeated in tests.
 - **Take the simplest shape that works (KISS).** A function before a class, a
   class before a hierarchy or a framework. Sign: a class with no state of its
@@ -49,9 +50,10 @@ project's own structure says otherwise, follow that.
   file. Sign: following one behaviour means jumping between files that hold a
   line or two each.
   *Exception:* read settings from outside (environment, config) once, at startup.
-- **Fail fast.** Check outside input where it enters, then trust it inside. When
-  something is wrong, report the error there, with the value that caused it
-  unless it is secret or personal data. Sign: a `0`, an empty string or a `null`
-  returned where the caller can't tell it from a real answer.
+- **Fail fast.** Turn outside input into a typed or validated value where it
+  enters, and trust that value inside. When something is wrong, report the error
+  there, with the value that caused it unless it is secret or personal data.
+  Sign: a `0`, an empty string or a `null` returned where the caller can't tell
+  it from a real answer.
   *Not the same as crashing:* the outermost layer (request handler, worker, CLI)
   catches, reports, and decides whether to go on.

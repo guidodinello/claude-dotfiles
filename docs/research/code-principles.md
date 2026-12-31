@@ -15,6 +15,19 @@ found all 18 planted problems, the single-source-of-truth ones among them. No ru
 principles. The run with the rewritten rule, which leaves the principles out, also found 18. That was
 one run each, one model (`claude-opus-5-6`), Python only.
 
+## Questions
+
+Started from: for each principle, what an agent can do, what shows it is broken and when not to apply
+it; which sources say so; and which lines of the language rules are really about the language.
+
+Came up on the way:
+
+- The Pragmatic Programmer's DRY is single source of truth: where does the third-repeat limit apply?
+- Which old lines contradict a language rule or a skill?
+- May an error message carry the value that caused it?
+- `push-guidelines.sh` creates no files and `select.sh` links one at a time: how does someone with a
+  language rule learn about this one?
+
 ## Claims
 
 Each row says only what its source says. A line or sign that goes further has its own row, marked
@@ -47,7 +60,7 @@ jumping between files). The rest are ours.
 | In the rule | Claim | Source | Tag | Strength |
 |---|---|---|---|---|
 | real repeat; leave alone chance matches | Code that is the same but stands for different knowledge is a coincidence, not a duplication | [Pragmatic Programmer](https://media.pragprog.com/titles/tpp20/dry.pdf) | `[V]` | Weak |
-| third | "Three strikes and you refactor", popularised by Fowler's *Refactoring* and attributed to Don Roberts | [Wikipedia, rule of three](https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)) | `[S]` | Weak |
+| third | Similar code is worth extracting at its third use, not its second; Fowler's *Refactoring* popularised this, crediting Don Roberts | [Wikipedia, rule of three](https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)) | `[S]` | Weak |
 | sign and remedy | Passing parameters and adding conditional paths through shared code marks a wrong abstraction: inline it back into each caller | [Metz, The Wrong Abstraction](https://sandimetz.com/blog/2016/1/20/the-wrong-abstraction) | `[V]` | Weak |
 | leave alone inputs in tests | Tests show the inputs that matter, DAMP over DRY | [`/write-tests`](../../.claude/skills/write-tests/SKILL.md), this repo's own | none | Weak |
 
@@ -83,7 +96,8 @@ jumping between files). The rest are ours.
 
 | In the rule | Claim | Source | Tag | Strength |
 |---|---|---|---|---|
-| check where it enters, then trust | Ideally, parse input at the system boundary, before acting on it, into a type that keeps what was learned, so it need not be checked again | [King, Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | `[V]` | Weak |
+| typed where it enters, then trusted | Ideally, parse input at the system boundary, before acting on it, into a type that keeps what was learned, so it need not be checked again | [King, Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/) | `[V]` | Weak |
+| or a validated value | Where the language can't keep the check in a type, the value the check returned is what to pass on: trust goes no further than that value | reasoned | none | Weak |
 | report the error there | When a problem occurs, fail immediately and visibly; working around it makes the program fail later in strange ways | [Shore, Fail Fast](https://martinfowler.com/ieeeSoftware/failFast.pdf) | `[V]` | Weak |
 | with the value that caused it | The message is where the debugging starts | reasoned | none | Weak |
 | unless secret or personal | Authentication passwords and sensitive personal data should usually not be recorded directly in logs: remove, mask, sanitize, hash or encrypt them | [OWASP logging](https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Logging_Cheat_Sheet.md) | `[V]` | Weak |

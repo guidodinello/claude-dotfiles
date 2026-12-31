@@ -225,9 +225,9 @@ for d in "${targets[@]}"; do test "$d"; done
 
 ## Functions and scope
 
-Prefer a flat script over functions that call functions, and a readable `if`
-chain over a dense one-liner of pipes and flags: shell has little tooling to
-trace either.
+Prefer a flat script over nested functions that call functions, and a readable
+`if` chain over a dense one-liner of pipes and flags: shell has little tooling
+to trace either.
 
 Declare every function-local variable with `local` — without it, a variable
 leaks into global scope and can silently shadow or be shadowed by a
