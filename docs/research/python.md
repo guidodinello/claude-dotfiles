@@ -217,9 +217,9 @@ On copies of eight of the owner's public repos, `extend-select` with these five 
 The three `F` rules, `RUF006`, `A003` and `B905` found nothing there. `RUF006` did find the lost task planted in the
 review task below; `A003` is kept for a trap it only partly sees.
 
-On 2026-12-31, of the five public repos whose
-[rollout](https://github.com/guidodinello/claude-dotfiles/issues/215) was merged, two left `TRY004`
-on and three still ignored it on `main`.
+On 2026-12-31, ten public repos had merged the
+[rollout](https://github.com/guidodinello/claude-dotfiles/issues/215): six left `TRY004` on and
+four ignored it on `main`.
 
 ## Curating
 
