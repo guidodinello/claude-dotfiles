@@ -109,11 +109,10 @@ def list_files(root: Path) -> list[Path]:
 
 ```toml
 [dependency-groups]
-dev = ["ruff~=0.17.0"]
+dev = ["ruff>=0.17"]
 
 [tool.ruff]
 line-length = 100
-required-version = "~=0.17.0"  # 0.18 can change the defaults: upgrade on purpose
 
 [tool.ruff.lint]
 extend-select = ["A003", "ASYNC", "B", "RUF006"]
@@ -124,8 +123,9 @@ ignore = ["TRY004"]  # wrong type in outside data is a ValueError
   `target-version`: ruff reads `requires-python`.
 - **Answer `ISC004` by reading the line:** two strings side by side in a list are
   often a missing comma. If they are one string, put parentheses around it.
-- **The pre-commit hook is `ruff-check`** (`ruff` is the old name). Keep its `rev`
-  on the ruff version in `uv.lock`, so both report the same.
+- **`uv.lock` fixes ruff's version in CI, and `rev` in the pre-commit hook.** Keep
+  them equal: a new minor version can change the defaults.
+- **The hook's id is `ruff-check`.** `ruff` is the old name.
 - **Silence a rule by its code, with the reason:** `# noqa: BLE001 - plugin code`.
 
 ## Async

@@ -12,7 +12,8 @@ lower.
 **Run and checked 2026-12-31** on CPython 3.12.13, 3.13.14, 3.14.6 and 3.15.3, with ruff 0.17.8 and
 uv 0.13.13, on macOS. An agent that had not written the notes matched the 34 sourced claims against the
 raw text with `curl`: 31 held, 3 said more than their source, none was unsupported. Those 3 and three
-others were reworded and checked again, and all held.
+others were reworded and checked again, and all held. One row was later dropped and one added, checked
+the same way.
 
 ## Questions
 
@@ -33,7 +34,7 @@ Added after the baseline: running the tests on the oldest Python, and running a 
 
 Each row says only what its source says. A directive that goes further has its own row, marked
 reasoned. Strength is for judgments; a blank is a documented fact. Sources link to release tags,
-except `logger`, which has none and links to a commit, and the PEPs, which link to their default
+except `logger` and GitHub's docs, which link to a commit, and the PEPs, which link to their default
 branch.
 
 ### Versions
@@ -100,8 +101,8 @@ branch.
 | `select` replaces the default set; `extend-select` adds to it | [ruff options](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_workspace/src/options.rs) | `[V]` |  |
 | Keep the defaults and add with `extend-select` | the owner's decision, after the measurements below | none | Mixed |
 | Stable rules enter or leave the default set in minor versions | [versioning](https://github.com/astral-sh/ruff/blob/0.17.8/docs/versioning.md) | `[V]` |  |
-| Ruff exits with an error if its version doesn't meet `required-version` | [ruff options](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_workspace/src/options.rs) | `[V]` |  |
-| Pin with `~=0.17.0` | reasoned: patches still arrive, and a new default set needs a deliberate change | none | Weak |
+| Dependabot supports version updates for `uv` and for `pre-commit` | [Dependabot ecosystems](https://github.com/github/docs/blob/4810584fb4e8cbac9a162cda0bdcad0b35de0dea/data/reusables/dependabot/supported-package-managers.md) | `[V]` |  |
+| Fix ruff's version in `uv.lock` and the hook's `rev`, not in the config | the owner's decision: a new default set then arrives in a pull request, and CI fails there only if it finds something. `required-version` would need an edit by hand in every repo at each minor | none | Weak |
 | Without `target-version`, ruff infers it from `requires-python` in the `pyproject.toml` beside the config it finds, but not for a config passed directly | [ruff configuration](https://github.com/astral-sh/ruff/blob/0.17.8/docs/configuration.md) | `[V]` |  |
 | `TRY004` wants `TypeError` after a type check | [ruff `TRY004`](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_linter/src/rules/tryceratops/rules/type_check_without_type_error.rs) | `[V]` |  |
 | Ignore `TRY004` | reasoned: in the 6 hits below the content is wrong, not the caller's argument | none | Mixed |
@@ -145,8 +146,9 @@ On 3.12, 3.13, 3.14 and 3.15 unless a line names a version:
   pyright` finds them and leaves `uv.lock` alone.
 - **The Python block in the rule** runs on all four versions and passes ruff with the rule's config,
   pyright, and mypy in strict mode.
-- **The TOML block** parses with 3.12's `tomllib`. Ruff 0.17.0 and 0.17.8 accept it; 0.16.0 refuses to
-  run.
+- **The TOML block** parses with 3.12's `tomllib`, and `uv run --locked ruff check` runs the version in
+  `uv.lock`. Ruff itself doesn't check the version: with this config 0.17.0 and 0.17.8 turn on 423
+  rules, 0.16.0 turns on 429, and 0.15.12 only 115, all without a warning.
 - **The rule loads** once, when `pyproject.toml` is read, and not for a `.txt`. No run tested the
   `*.py` pattern alone; it is unchanged from the old file.
 
@@ -241,7 +243,8 @@ What limits the comparison:
 - The folder sync, the client's signatures and the review were right without the rule. Those lines
   stay because the failure is silent and loses data, or because no tool reports it, not because the
   runs showed a need.
-- The runs used the rule before one fix they prompted: `uvx pyright` became `uv run --with pyright`.
+- The rule changed after the runs: `uvx pyright` became `uv run --with pyright`, which they prompted,
+  and the ruff config lost its version pin.
 
 ## Disagreements
 
@@ -249,8 +252,9 @@ What limits the comparison:
   [linter page](https://github.com/astral-sh/ruff/blob/0.17.8/docs/linter.md) prefers `select`, to
   make the set explicit; the
   [options reference](https://github.com/astral-sh/ruff/blob/0.17.8/crates/ruff_workspace/src/options.rs)
-  prefers `extend-select` for adding to the defaults. The rule takes the second, and pins the minor
-  version to get back what the first is for: a set that doesn't change by itself.
+  prefers `extend-select` for adding to the defaults. The rule takes the second. What the first
+  is for, a set that doesn't change by itself, comes from the version in `uv.lock` and the hook's
+  `rev`: a new set arrives only with the pull request that raises them.
 - **Relative imports.** The old file wanted them inside a package.
   [PEP 8](https://github.com/python/peps/blob/main/peps/pep-0008.rst) recommends absolute ones and
   accepts explicit relative ones. The rule says nothing: follow the project.
