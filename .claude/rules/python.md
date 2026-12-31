@@ -22,12 +22,17 @@ The oldest version it allows (the floor) decides what is right:
 |---|---|---|
 | Several exceptions | `except (A, B):`, or it is a syntax error | `ruff format` writes `except A, B:`; leave it. With `as e`, keep the parentheses |
 | `from __future__ import annotations` | only if the code needs it, with a comment saying why | never: annotations are lazy already, and the import is deprecated |
-| `Path.exists()`, `is_file()`, `is_dir()` | raise on a permission error | answer `False` |
-| Worker processes on Linux | start as a copy of the parent (`fork`) | start clean (`forkserver`): pass them what they need |
 
+Other things depend on the Python that **runs** the code, and `uv run` may pick
+a newer one than the floor:
+
+- **`Path.exists()`, `is_file()` and `is_dir()`** raise on a permission error up
+  to 3.13, and answer `False` from 3.14.
+- **Pass worker processes what they need,** whatever the version. Only Linux up
+  to 3.13 starts them as a copy of the parent.
 - **Pass `encoding="utf-8"` whenever you open text,** until the floor is 3.15:
   before that, the default depends on the machine.
-- **Run the tests on the floor too:** `uv run` may pick a newer Python.
+- **Run the tests on the floor too:**
   `uv run --isolated --python 3.12 pytest` leaves `.venv` alone.
 
 ## Errors that stay silent
@@ -68,7 +73,7 @@ def list_files(root: Path) -> list[Path]:
 - **Annotate the parameters and return type of every function,** and write
   containers in full: `list[Path]`, not `list`.
 - **Run a type checker before you finish:** the project's own, or else
-  `uv run --with pyright pyright src` (`uvx pyright` can't see the project's
+  `uv run --with pyright pyright` (`uvx pyright` can't see the project's
   dependencies). Ruff does not check types.
 - **Don't name a method `list`, `set`, `dict` or `type`** if the class also uses
   that type. If the API needs the name, write `builtins.list[…]` in every
@@ -76,7 +81,11 @@ def list_files(root: Path) -> list[Path]:
   annotations (`inspect.signature`, a web framework), and then methods above it
   fail too. Type checkers and ruff can miss it.
 - **Use `@dataclass(slots=True)`, and add `frozen=True` if it never changes:**
-  assigning to a misspelled field then raises `AttributeError`.
+  assigning to a misspelled field then fails, unless a base class has no
+  `__slots__` (any `Exception`). Before 3.13.14, `super()` in such a class raises
+  `TypeError`: write `super(Name, self)`.
+- **Use a `Protocol` for an interface,** and an abstract class only to share code.
+  `@runtime_checkable` checks only that the members exist.
 - For a deeper pass over the types, suggest `/type-health` to the user. You
   can't start it yourself.
 
@@ -87,17 +96,21 @@ def list_files(root: Path) -> list[Path]:
   many commands may use Typer.
 - **Use the shared [`logger`](https://github.com/guidodinello/logger) package**
   if the project can depend on it (it needs Python 3.14): `init_logging()` once
-  in the entry point, `get_logger(__name__)` in each module.
+  in the entry point, `get_logger(__name__)` in each module. Install it with
+  `uv add "logger @ git+https://github.com/guidodinello/logger"`: on PyPI, `logger`
+  is a stranger's package.
 - **Report progress and errors with `logging`, not `print`.** Print only what the
   program is for: a table, a report, JSON.
 - **If that output goes to stdout, send the log to stderr:**
   `init_logging(stream=sys.stderr)`. The package writes to stdout by default.
 - **Put values in the message (`"saved %s", path`), not in `extra=`,** unless the
   formatter prints those fields. `logger` and most formats don't.
-- **Only the application sets up logging.** A library adds no handlers.
+- **Only the application sets up logging.** A library adds no handler
+  except `NullHandler`.
 
 ## Project and tools
 
+- **Standard library first, then a well-known package, your own code last.**
 - **Run everything with `uv run`.** It installs the project as editable first, if
   `pyproject.toml` has a `[build-system]`. No `uv pip install -e .`, and no
   `sys.path` edits.
@@ -115,11 +128,11 @@ dev = ["ruff>=0.17"]
 line-length = 100
 
 [tool.ruff.lint]
-extend-select = ["A003", "ASYNC", "B", "RUF006"]
+extend-select = ["A003", "ASYNC", "B", "F", "RUF006"]
 ignore = ["TRY004"]  # wrong type in outside data is a ValueError
 ```
 
-- **Don't list what is already on** (`F`, `I`, `BLE001`, `RUF100`), and leave out
+- **Don't list what is already on** (`I001`, `BLE001`, `RUF100`), and leave out
   `target-version`: ruff reads `requires-python`.
 - **Answer `ISC004` by reading the line:** two strings side by side in a list are
   often a missing comma. If they are one string, put parentheses around it.
