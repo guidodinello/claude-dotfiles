@@ -10,7 +10,8 @@ learning Rust and whose Rust is mostly Python extensions.
 
 **Compiled and checked 2026-12-31** for Rust 1.101.0 (edition 2024), PyO3 0.30.1 (needs Rust 1.85)
 and maturin 1.17.3. A second agent, given only the claims and the URLs, matched each against the raw
-text with `curl`.
+text with `curl`: of 59 claims, 51 held and 8 said more than their source did (one only in which page
+it cited). None was wrong, and the 8 were reworded, re-cited or removed.
 
 ## Questions
 
@@ -23,7 +24,8 @@ Added by the survey (tables of contents, default lints, recent changes), none in
 - `len()` and slicing count bytes, not characters
 - `HashMap` iteration order (a Python `dict` keeps insertion order)
 - debug versus release builds when timing
-- moving a crate to the current edition
+
+Added after the baseline, which left the crate on edition 2021: moving to the current edition.
 
 ## Claims
 
@@ -102,7 +104,10 @@ On macOS with the versions above:
 - `cargo test` links without the `extension-module` feature.
 - A failing doc test in a `cdylib`-only crate never runs; adding `rlib` runs it.
 - Every code block in the rule compiles, is `rustfmt`-clean and passes Clippy with the rule's
-  `[lints]` table. The PyO3 block builds with maturin and passes pytest.
+  `[lints]` table. The PyO3 block builds with maturin, passes a Rust test that unwraps and passes
+  pytest.
+- The stub reaches the wheel from the folder of `pyproject.toml`, and is left out without a warning
+  from a crate folder below it.
 - The rule loads for `.rs` and `Cargo.toml` and not for `.txt`.
 
 ## Curating
@@ -125,10 +130,11 @@ fresh headless session (`claude-opus-5-6`), one without the rule and one with it
 | edition 2024, `rust-version`, `[lints]` | no | yes |
 | `.pyi` stub | no | yes |
 | Python test when the compiled module is missing | skips | fails |
-| `py.detach` | no | no |
+| `py.detach` | not needed | not needed |
 | CI runs fmt, clippy and tests | no | no, offered |
 
-Neither run said why it left `py.detach` out. The run with the rule opened `rust.md` as a file before
+`py.detach` was not needed: a call over 300 short names takes 157 µs in a release build, far under
+the rule's few milliseconds. The run with the rule opened `rust.md` as a file before
 any `.rs` file, so it says nothing about the path trigger, which was tested on its own. Its Python
 tests could not run in that session; run afterwards, 26 passed, and the built wheel carried the stub.
 

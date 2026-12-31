@@ -22,8 +22,8 @@ Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17.
   under `# Panics`: no caller can recover from wrong code.
 - **Write `expect("why this cannot fail")`, not `unwrap()`,** outside tests: the
   message is what you read when the assumption breaks.
-- **Give a library its own error type** (an `enum`, or `thiserror`), and keep
-  `anyhow` for binaries: callers can match on an `enum`.
+- **Give a library its own error type that implements `Error`** (`thiserror`
+  writes it), and keep `anyhow` for binaries: callers can match on an `enum`.
 
 ## Ownership in signatures
 
@@ -142,8 +142,8 @@ Write the current names; older code and model memory use the old ones.
   safe unless you write `gil_used = true`.
 - **Return `list`, `tuple` or `dict` by default, a `#[pyclass]` for named fields
   or methods:** read the callers first, since `a, b = result` can break.
-- **Ship a `<module>.pyi` stub** (maturin adds `py.typed` in a pure Rust
-  project): type checkers can't see into a compiled module.
+- **Ship a `<module>.pyi` stub** so type checkers can see into the module. In a
+  pure Rust project it goes next to `pyproject.toml`, or the wheel omits it.
 - **`abi3-pyXY` gives one wheel per platform,** but free-threaded Python can't
   load it (`abi3t` needs 3.15).
 - **Test both sides:** `cargo test` for logic, then `maturin develop` and
@@ -157,11 +157,13 @@ Write the current names; older code and model memory use the old ones.
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+#[derive(Debug, thiserror::Error)]
+#[error("min_len must be at least 1")]
 pub struct ZeroLength;
 
 impl From<ZeroLength> for PyErr {
-    fn from(_: ZeroLength) -> PyErr {
-        PyValueError::new_err("min_len must be at least 1")
+    fn from(error: ZeroLength) -> PyErr {
+        PyValueError::new_err(error.to_string())
     }
 }
 
