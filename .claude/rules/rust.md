@@ -11,7 +11,7 @@ paths:
 
 # Rust — Agent Code Guidelines
 
-Rust-specific rules only; general engineering advice is in `python.md`.
+Rust-specific rules only.
 Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17.
 
 ## Errors
@@ -23,7 +23,7 @@ Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17.
 - **Write `expect("why this cannot fail")`, not `unwrap()`,** outside tests: the
   message is what you read when the assumption breaks.
 - **Give a library its own error type that implements `Error`** (`thiserror`
-  writes it), and keep `anyhow` for binaries: callers can match on an `enum`.
+  writes it), and keep `anyhow` for binaries: callers can tell failures apart.
 
 ## Ownership in signatures
 
@@ -32,7 +32,7 @@ Checked 2026-12-31: Rust 1.101 (edition 2024), PyO3 0.30, maturin 1.17.
 - **Take the owned type to keep or consume it:** the caller can hand the value
   over, and you don't clone a borrowed one.
 - **Don't `.clone()` to quiet the borrow checker** before trying a borrow or a
-  move (`into_iter`, `std::mem::take`): a clone usually allocates.
+  move (`into_iter`, `std::mem::take`): cloning heap data usually allocates.
 
 ## Iterators, indexing and strings
 
@@ -70,13 +70,16 @@ pub enum Order {
 
 ## Tests and doc tests
 
+Write and review tests with the `/write-tests` skill.
+
 - **Put unit tests in the file** (`#[cfg(test)] mod tests`) and public-API tests
   in `tests/`: the second kind sees only what users see.
 - **Give public functions a `///` example that asserts:** `cargo test` runs it,
   so the docs can't silently go stale.
-- **Use `?` in those examples, not `unwrap`:** people copy them as written.
-- **Add `"rlib"` to a `cdylib`-only `crate-type`:** without a library target,
-  doc tests are skipped silently and `tests/` can't import the crate.
+- **Use `?` in those examples, not `unwrap`,** ending with a hidden
+  `# Ok::<(), MyError>(())`: people copy them, and `?` needs a `Result`.
+- **Add `"rlib"` to a `cdylib`-only `crate-type`:** otherwise doc tests are
+  skipped silently and `tests/` can't import the crate.
 
 ## Lints, format, CI
 
@@ -87,14 +90,14 @@ unsafe_code = "forbid"          # remove only if the crate needs `unsafe`
 [lints.clippy]
 unwrap_used = "warn"            # say why it can't fail, with `expect`
 needless_pass_by_value = "warn" # owned argument that is only read
-unnecessary_wraps = "warn"      # `Result` that is never `Err`
+unnecessary_wraps = "warn"      # private fn whose `Result` is never `Err`
 undocumented_unsafe_blocks = "warn"
 ```
 
 - **Add `allow-unwrap-in-tests = true` to `clippy.toml`:** a panic is how a test
   fails.
-- **Pick single lints, never all of `restriction` or `pedantic`:** some
-  contradict each other or fire on good code.
+- **Never enable `restriction` as a whole** (its lints can contradict each
+  other), and pick from `pedantic`: some of it fires on good code.
 - **Silence a lint with `#[expect(lint, reason = "…")]`, not `#[allow]`:** it
   warns once the exception is no longer needed.
 - **Keep rustfmt's defaults:** every Rust project then reads alike.
@@ -108,15 +111,15 @@ cargo test --locked
 
 ## Dependencies and `unsafe`
 
-- **Set `edition = "2024"`** (`cargo fix --edition` helps migrate): edition
-  changes only reach crates that opt in.
+- **Move to edition 2024:** run `cargo fix --edition` first, then set
+  `edition = "2024"`. Edition changes only reach crates that opt in.
 - **Commit `Cargo.lock`:** CI and your machine then build the same versions.
 - **Set `rust-version` in `[package]`:** an older toolchain then says why it
   fails.
 - **Run `cargo deny check advisories` in CI:** it reports dependencies with
   known vulnerabilities.
-- **Avoid `unsafe`** unless no safe API can do the job: inside it, you make the
-  guarantees the compiler used to check.
+- **Avoid `unsafe`** unless no safe API can do the job: inside it, you uphold
+  what the compiler can't check.
 - **Give each `unsafe` block a `// SAFETY:` comment:** reviewers can only check
   a reason that is written down.
 
@@ -132,18 +135,19 @@ Write the current names; older code and model memory use the old ones.
 
 - **Keep logic in plain Rust; `#[pyfunction]` only converts and calls:** the
   logic is then testable without Python.
-- **Take Rust types and a whole batch per call:** converting copies, and a call
-  per item can cost more than the work.
+- **Take Rust types and a whole batch per call:** arguments are converted, and
+  many small calls take longer than one large one.
 - **Turn errors into exceptions** with `impl From<MyError> for PyErr`: a panic
   raises `PanicException`, which `except Exception` does not catch.
-- **Wrap pure-Rust work over a few milliseconds in `py.detach`:** other Python
+- **Wrap pure-Rust work over a few milliseconds in `py.detach(|| …)`:** other Python
   threads keep running.
 - **Assume many threads call you:** PyO3 0.28+ marks modules free-threading
   safe unless you write `gil_used = true`.
 - **Return `list`, `tuple` or `dict` by default, a `#[pyclass]` for named fields
   or methods:** read the callers first, since `a, b = result` can break.
-- **Ship a `<module>.pyi` stub** so type checkers can see into the module. In a
-  pure Rust project it goes next to `pyproject.toml`, or the wheel omits it.
+- **Ship a `<module>.pyi` stub** for type checkers. Pure Rust project: put it
+  next to `pyproject.toml`, or the wheel omits it (maturin adds `py.typed`).
+  Mixed project: put it in the Python package and add `py.typed` yourself.
 - **`abi3-pyXY` gives one wheel per platform,** but free-threaded Python can't
   load it (`abi3t` needs 3.15).
 - **Test both sides:** `cargo test` for logic, then `maturin develop` and
@@ -167,7 +171,12 @@ impl From<ZeroLength> for PyErr {
     }
 }
 
-// Plain Rust: `cargo test` reaches it without Python
+/// Plain Rust, so `cargo test` reaches it without Python.
+/// ```
+/// let words = ["alpha".to_string(), "be".to_string()];
+/// assert_eq!(wordstats::count_long(&words, 5)?, 1);
+/// # Ok::<(), wordstats::ZeroLength>(())
+/// ```
 pub fn count_long(words: &[String], min_len: usize) -> Result<usize, ZeroLength> {
     if min_len == 0 {
         return Err(ZeroLength);
@@ -183,9 +192,9 @@ mod wordstats {
 
     #[pyfunction]
     #[pyo3(signature = (words, min_len = 5))]
-    #[expect(clippy::needless_pass_by_value, reason = "PyO3 needs a Vec")]
-    fn count_long(py: Python, words: Vec<String>, min_len: usize) -> Result<usize, ZeroLength> {
-        py.detach(|| super::count_long(&words, min_len))
+    #[expect(clippy::needless_pass_by_value, reason = "PyO3 rejects &[String]")]
+    fn count_long(words: Vec<String>, min_len: usize) -> Result<usize, ZeroLength> {
+        super::count_long(&words, min_len)
     }
 }
 ```

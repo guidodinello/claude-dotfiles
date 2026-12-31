@@ -9,9 +9,9 @@ Read by coding agents whenever they touch a `.rs` file or a `Cargo.toml`, for an
 learning Rust and whose Rust is mostly Python extensions.
 
 **Compiled and checked 2026-12-31** for Rust 1.101.0 (edition 2024), PyO3 0.30.1 (needs Rust 1.85)
-and maturin 1.17.3. A second agent, given only the claims and the URLs, matched each against the raw
-text with `curl`: of 59 claims, 51 held and 8 said more than their source did (one only in which page
-it cited). None was wrong, and the 8 were reworded, re-cited or removed.
+and maturin 1.17.3. Agents that had not written the notes matched the claims against the raw text
+with `curl`. On the current rows: a first pass over 68 found 52 held and 16 said more than their source, none
+unsupported. Those 16 were reworded, and the reworded and added rows were checked again until all held.
 
 ## Questions
 
@@ -29,72 +29,149 @@ Added after the baseline, which left the crate on edition 2021: moving to the cu
 
 ## Claims
 
-Tags are those of the process page. Strength is given for judgments only; a blank is a documented
-fact. The rule was checked against the raw files; the links show the same files.
+Each row says only what its source says. A directive that goes further has its own row, marked
+reasoned. Strength is for judgments; a blank is a documented fact. Rust, Cargo, Clippy, PyO3,
+maturin, thiserror and Python link to release tags; the rest link to their default branch.
 
 ### Errors
 
 | Claim | Source | Tag | Strength |
 |---|---|---|---|
-| `Result` for expected failure | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` |  |
-| Panic only for a bug | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md), [MS M-PANIC-ON-BUG](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/correctness/M-PANIC-ON-BUG.md) | `[V]` |  |
-| Document panics under `# Panics` | [API C-FAILURE](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` |  |
-| `expect` with the reason, not `unwrap` | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` | Weak |
-| Public errors implement `Error` | [API C-GOOD-ERR](https://github.com/rust-lang/api-guidelines/blob/master/src/interoperability.md) | `[V]` |  |
-| Own error type in libraries, `anyhow` in binaries | [MS M-APP-ERROR](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/apps/M-APP-ERROR.md) | `[V]` | Weak |
+| `Result` is a good default for a function that might fail | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` | Weak |
+| Returning `Result` leaves the caller to decide what to do | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` | Weak |
+| A broken contract is a bug the caller can't recover from: panic | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md), [MS M-PANIC-ON-BUG](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/correctness/M-PANIC-ON-BUG.md) | `[V]` | Weak |
+| Panic only for a bug | reasoned: a caller may want to handle any other failure | none | Weak |
+| Panic conditions go under `# Panics` | [API C-FAILURE](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` | Weak |
+| Production code mostly uses `expect`, not `unwrap` | [Book 9.2](https://github.com/rust-lang/book/blob/main/src/ch09-02-recoverable-errors-with-result.md) | `[V]` | Weak |
+| The `expect` message is what the panic shows | [Book 9.2](https://github.com/rust-lang/book/blob/main/src/ch09-02-recoverable-errors-with-result.md) | `[V]` |  |
+| `expect` is appropriate when you know it can't fail; say why in its message | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` | Weak |
+| `unwrap` and `expect` suit examples, prototypes and tests | [Book 9.3](https://github.com/rust-lang/book/blob/main/src/ch09-03-to-panic-or-not-to-panic.md) | `[V]` | Weak |
+| Public error types implement `Error` | [API C-GOOD-ERR](https://github.com/rust-lang/api-guidelines/blob/master/src/interoperability.md) | `[V]` | Weak |
+| `thiserror` derives `Error` | [thiserror 2.0.28](https://github.com/dtolnay/thiserror/blob/2.0.28/README.md) | `[V]` |  |
+| Applications may use `anyhow`; libraries follow the library error guideline | [MS M-APP-ERROR](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/apps/M-APP-ERROR.md) | `[V]` | Weak |
+| Callers of a library should be able to tell failures apart | reasoned: they may want to handle each one differently | none | Weak |
 
-### Ownership, strings, collections, types
-
-| Claim | Source | Tag | Strength |
-|---|---|---|---|
-| Read through `&str`, not `&String` | [Book 4.3](https://github.com/rust-lang/book/blob/main/src/ch04-03-slices.md) | `[V]` |  |
-| Take ownership when you need it | [API C-CALLER-CONTROL](https://github.com/rust-lang/api-guidelines/blob/master/src/flexibility.md) | `[V]` |  |
-| A clone usually allocates | [Perf Book](https://github.com/nnethercote/perf-book/blob/master/src/heap-allocations.md) | `[V]` |  |
-| Iterate; index when positions matter | [Perf Book](https://github.com/nnethercote/perf-book/blob/master/src/bounds-checks.md) | `[V]` | Weak |
-| `len` and slicing count bytes | [Book 8.2](https://github.com/rust-lang/book/blob/main/src/ch08-02-strings.md) | `[V]` |  |
-| `HashMap` order is arbitrary, `BTreeMap` sorted | [std HashMap](https://github.com/rust-lang/rust/blob/master/library/std/src/collections/hash/map.rs), [std BTreeMap](https://github.com/rust-lang/rust/blob/master/library/alloc/src/collections/btree/map.rs) | `[V]` |  |
-| Types over `bool` and `Option` flags | [API C-CUSTOM-TYPE](https://github.com/rust-lang/api-guidelines/blob/master/src/type-safety.md) | `[V]` | Weak |
-| Newtypes with private fields | [API C-NEWTYPE](https://github.com/rust-lang/api-guidelines/blob/master/src/type-safety.md), [API C-STRUCT-PRIVATE](https://github.com/rust-lang/api-guidelines/blob/master/src/future-proofing.md) | `[V]` | Weak |
-| No catch-all arm on your own enums | [Book 6.2](https://github.com/rust-lang/book/blob/main/src/ch06-02-match.md) | `[V]` | Weak |
-| `as` truncates | [Reference](https://github.com/rust-lang/reference/blob/master/src/expressions/operator-expr.md) | `[V]` |  |
-| Release builds wrap on overflow | [Book 3.2](https://github.com/rust-lang/book/blob/main/src/ch03-02-data-types.md) | `[V]` |  |
-
-### Tests, lints, dependencies, `unsafe`
+### Ownership, strings, collections
 
 | Claim | Source | Tag | Strength |
 |---|---|---|---|
-| Unit tests beside code, `tests/` for the public API | [Book 11.3](https://github.com/rust-lang/book/blob/main/src/ch11-03-test-organization.md) | `[V]` |  |
-| `cargo test` runs doc examples of a library | [cargo test](https://github.com/rust-lang/cargo/blob/master/doc/book/src/commands/cargo-test.md) | `[V]` |  |
-| `?` in examples | [API C-QUESTION-MARK](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` |  |
-| A `cdylib`-only crate skips doc tests | [Cargo source, `doctestable`](https://github.com/rust-lang/cargo/blob/master/src/workspace/manifest.rs) | `[V]` |  |
-| `[lints]` table | [Cargo manifest](https://github.com/rust-lang/cargo/blob/master/doc/book/src/reference/manifest.md) | `[V]` |  |
-| Pick single lints | [Clippy README](https://github.com/rust-lang/rust-clippy/blob/master/README.md) | `[V]` |  |
-| `allow-unwrap-in-tests` | [Clippy config](https://github.com/rust-lang/rust-clippy/blob/master/book/src/lint_configuration.md) | `[V]` |  |
-| `#[expect]` over `#[allow]` | [Reference](https://github.com/rust-lang/reference/blob/master/src/attributes/diagnostics.md) | `[V]` |  |
-| rustfmt defaults are the Style Guide | [rustfmt](https://github.com/rust-lang/rustfmt/blob/main/README.md) | `[V]` |  |
-| `--locked`, `CARGO_BUILD_WARNINGS` | [cargo test](https://github.com/rust-lang/cargo/blob/master/doc/book/src/commands/cargo-test.md), [Cargo config](https://github.com/rust-lang/cargo/blob/master/doc/book/src/reference/config.md) | `[V]` |  |
-| Edition changes are opt-in; `cargo fix --edition` | [Editions](https://github.com/rust-lang/edition-guide/blob/master/src/editions/index.md), [Transitioning](https://github.com/rust-lang/edition-guide/blob/master/src/editions/transitioning-an-existing-project-to-a-new-edition.md) | `[V]` |  |
-| Commit `Cargo.lock` | [Cargo guide](https://github.com/rust-lang/cargo/blob/master/doc/book/src/guide/cargo-toml-vs-cargo-lock.md) | `[V]` |  |
-| `rust-version` | [Cargo reference](https://github.com/rust-lang/cargo/blob/master/doc/book/src/reference/rust-version.md) | `[V]` |  |
-| `cargo deny check advisories` | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/README.md) | `[V]` |  |
-| `unsafe` moves the guarantees to you | [Nomicon](https://github.com/rust-lang/nomicon/blob/master/src/safe-unsafe-meaning.md) | `[V]` |  |
-| `// SAFETY:` comments (a standard library convention) | [std dev guide](https://github.com/rust-lang/std-dev-guide/blob/master/src/policy/safety-comments.md) | `[V]` | Weak |
+| A `&str` parameter accepts `&String`, string slices and literals | [Book 4.3](https://github.com/rust-lang/book/blob/main/src/ch04-03-slices.md) | `[V]` |  |
+| Borrow an argument the function doesn't need to own | [API C-CALLER-CONTROL](https://github.com/rust-lang/api-guidelines/blob/master/src/flexibility.md) | `[V]` | Weak |
+| Borrow as `&str`, `&[T]` and `&Path` | reasoned: any caller can lend them without allocating | none | Weak |
+| `ptr_arg`, on by default, flags `&String`, `&Vec` and `&PathBuf` parameters | [Clippy `ptr_arg`](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/ptr/mod.rs) | `[V]` |  |
+| Take ownership when the function needs it, not borrow and clone | [API C-CALLER-CONTROL](https://github.com/rust-lang/api-guidelines/blob/master/src/flexibility.md) | `[V]` | Weak |
+| Cloning heap data usually allocates | [Perf Book](https://github.com/nnethercote/perf-book/blob/master/src/heap-allocations.md) | `[V]` |  |
+| Try a borrow or a move (`into_iter`, `std::mem::take`) before `.clone()` | reasoned: a clone added to satisfy the compiler hides who owns the value | none | Weak |
+| `needless_range_loop`, on by default, flags indexing over `0..len` | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/loops/mod.rs) | `[V]` |  |
+| Index only when positions are the algorithm | reasoned: an iterator has no index to get wrong, and the lint only sees range loops | none | Weak |
+| `len` and slices count bytes; slicing inside a character panics | [Book 8.2](https://github.com/rust-lang/book/blob/main/src/ch08-02-strings.md) | `[V]` |  |
+| `HashMap` order is arbitrary; `BTreeMap` iterates by key | [std HashMap](https://github.com/rust-lang/rust/blob/1.101.0/library/std/src/collections/hash/map.rs), [std BTreeMap](https://github.com/rust-lang/rust/blob/1.101.0/library/alloc/src/collections/btree/map.rs) | `[V]` |  |
+| A Python `dict` keeps insertion order | [Python 3.14 types](https://github.com/python/cpython/blob/v3.14.3/Doc/library/stdtypes.rst) | `[V]` |  |
+| Sort, or use `BTreeMap`, where order shows | reasoned: output and tests would otherwise change between runs | none | Weak |
+
+### Types
+
+| Claim | Source | Tag | Strength |
+|---|---|---|---|
+| States encoded as types make invalid states compile errors | [Book 18.3](https://github.com/rust-lang/book/blob/main/src/ch18-03-oo-design-patterns.md) | `[V]` | Weak |
+| An `enum` with data, not flags and `Option`s | reasoned: it is the smallest way to do that: each variant holds only what is valid in it | none | Weak |
+| A newtype keeps values of one underlying type from being mixed up | [API C-NEWTYPE](https://github.com/rust-lang/api-guidelines/blob/master/src/type-safety.md) | `[V]` | Weak |
+| Wrap IDs and units in a newtype with a private field | reasoned: mixing two up stops compiling, and a constructor can validate | none | Weak |
+| Private fields let a type keep its invariants | [API C-STRUCT-PRIVATE](https://github.com/rust-lang/api-guidelines/blob/master/src/future-proofing.md) | `[V]` | Weak |
+| A `match` must cover every value | [Book 6.2](https://github.com/rust-lang/book/blob/main/src/ch06-02-match.md) | `[V]` |  |
+| A `_` arm can miss variants added by library updates | [Clippy `wildcard_enum_match_arm`](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/matches/mod.rs) | `[V]` | Weak |
+| No catch-all arm, `_` or a binding, on your own enums | reasoned: the compiler then lists every `match` to update | none | Weak |
+| `as` truncates when casting to a smaller integer | [Reference](https://github.com/rust-lang/reference/blob/master/src/expressions/operator-expr.md) | `[V]` |  |
+| Release builds wrap on integer overflow by default | [Book 3.2](https://github.com/rust-lang/book/blob/main/src/ch03-02-data-types.md) | `[V]` |  |
+| `TryFrom` is a conversion that may fail | [std `convert`](https://github.com/rust-lang/rust/blob/1.101.0/library/core/src/convert/mod.rs) | `[V]` |  |
+| `checked_*` arithmetic returns `None` on overflow | [std integers](https://github.com/rust-lang/rust/blob/1.101.0/library/core/src/num/int_macros.rs) | `[V]` |  |
+| Convert outside numbers with `TryFrom` and `checked_*` | reasoned: a Python `int` has no size limit, and `as` reports nothing | none | Weak |
+
+### Tests and doc tests
+
+| Claim | Source | Tag | Strength |
+|---|---|---|---|
+| Unit tests sit beside the code; `tests/` uses the public API only | [Book 11.3](https://github.com/rust-lang/book/blob/main/src/ch11-03-test-organization.md) | `[V]` |  |
+| `cargo test` runs a library's doc examples | [cargo test](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-test.md) | `[V]` |  |
+| Doc tests make sure examples are up to date and working | [rustdoc](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/rustdoc/src/write-documentation/documentation-tests.md) | `[V]` |  |
+| Public functions should have a rustdoc example, within reason | [API C-EXAMPLE](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` | Weak |
+| Examples use `?`, not `unwrap`: users copy them | [API C-QUESTION-MARK](https://github.com/rust-lang/api-guidelines/blob/master/src/documentation.md) | `[V]` | Weak |
+| A public example should assert | reasoned: without it the doc test only shows that the code runs | none | Weak |
+| A doc test using `?` needs a `Result` to return, as with a hidden `Ok::<(), E>(())` | [rustdoc](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/rustdoc/src/write-documentation/documentation-tests.md) | `[V]` |  |
+| Only a `lib`, `rlib` or `proc-macro` library gets doc tests | [Cargo source, `doctestable`](https://github.com/rust-lang/cargo/blob/rust-1.101.0/src/workspace/manifest.rs) | `[V]` |  |
+| `tests/` can't import a `cdylib`-only crate; the fix is `cdylib` and `rlib` | [PyO3 FAQ](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/faq.md) | `[V]` |  |
+
+### Lints, format, CI
+
+| Claim | Source | Tag | Strength |
+|---|---|---|---|
+| Lint levels can be set in `Cargo.toml` under `[lints]` | [Cargo manifest](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/reference/manifest.md) | `[V]` |  |
+| `unwrap_used` flags `unwrap`; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/methods/mod.rs) | `[V]` |  |
+| `needless_pass_by_value` flags an owned argument that isn't consumed; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/needless_pass_by_value.rs) | `[V]` |  |
+| `unnecessary_wraps` flags private functions that only return `Ok` or `Some`; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/unnecessary_wraps.rs) | `[V]` |  |
+| `undocumented_unsafe_blocks` flags `unsafe` blocks and impls without `// SAFETY:`; off by default | [Clippy](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/undocumented_unsafe_blocks.rs) | `[V]` |  |
+| Turn those four on, and forbid `unsafe` until needed | reasoned: each catches a learner's mistake that no default reports | none | Weak |
+| `allow-unwrap-in-tests` permits `unwrap` in tests | [Clippy config](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/book/src/lint_configuration.md) | `[V]` |  |
+| A test fails when something in it panics | [Book 11.1](https://github.com/rust-lang/book/blob/main/src/ch11-01-writing-tests.md) | `[V]` |  |
+| Set `allow-unwrap-in-tests` | reasoned: a panic is how a test fails | none | Weak |
+| Don't enable `restriction` as a whole: its lints may contradict others | [Clippy README](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/README.md) | `[V]` | Weak |
+| `pedantic` is rather strict or has occasional false positives | [Clippy README](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/README.md) | `[V]` |  |
+| Pick from `pedantic` | reasoned: the README also offers the whole group, but a learner should get warnings worth fixing | none | Weak |
+| `#[expect]` takes a `reason` and warns when its lint no longer fires | [Reference](https://github.com/rust-lang/reference/blob/master/src/attributes/diagnostics.md) | `[V]` |  |
+| Clippy can flag `#[allow]` and suggest `#[expect]` | [Clippy `allow_attributes`](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/clippy_lints/src/attrs/mod.rs) | `[V]` | Weak |
+| Follow the default style, which `rustfmt` takes from the Style Guide | [Style Guide](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/style-guide/src/README.md) | `[V]` | Weak |
+| A formatting tool's default settings typically give community-consistent formatting | [Style Guide](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/style-guide/src/README.md) | `[V]` | Weak |
+| `rustfmt --check` exits with 1 and prints the differences when code isn't formatted | [rustfmt](https://github.com/rust-lang/rustfmt/blob/main/README.md) | `[V]` |  |
+| `--locked` fails when `Cargo.lock` would change | [cargo test](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-test.md) | `[V]` |  |
+| `--all-targets` also checks tests, examples and benches | [cargo check](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/commands/cargo-check.md) | `[V]` |  |
+| `CARGO_BUILD_WARNINGS=deny` fails on lint warnings in your own packages (Cargo 1.97+) | [Cargo config](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/reference/config.md) | `[V]` |  |
+| Run the three commands in CI | reasoned: a check nobody runs stops holding | none | Weak |
+
+### Dependencies and `unsafe`
+
+| Claim | Source | Tag | Strength |
+|---|---|---|---|
+| A new edition applies only to crates that opt in | [Editions](https://github.com/rust-lang/edition-guide/blob/master/src/editions/index.md) | `[V]` |  |
+| Run `cargo fix --edition` first, then change the `edition` field | [Transitioning](https://github.com/rust-lang/edition-guide/blob/master/src/editions/transitioning-an-existing-project-to-a-new-edition.md) | `[V]` |  |
+| Move to edition 2024 | reasoned: current docs and examples assume it | none | Weak |
+| When in doubt, commit `Cargo.lock`, which records exact versions | [Cargo guide](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/guide/cargo-toml-vs-cargo-lock.md) | `[V]` | Weak |
+| `rust-version` makes Cargo report an unsupported toolchain clearly | [Cargo reference](https://github.com/rust-lang/cargo/blob/rust-1.101.0/doc/book/src/reference/rust-version.md) | `[V]` |  |
+| Set `rust-version` | reasoned: edition 2024 and new libraries raise the minimum toolchain | none | Weak |
+| `cargo deny check advisories` reports crates with security advisories | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny/blob/main/docs/src/checks/advisories/README.md) | `[V]` |  |
+| Run it in CI | reasoned: advisories appear after the code is written | none | Weak |
+| In `unsafe` code you uphold contracts the compiler can't check | [Nomicon](https://github.com/rust-lang/nomicon/blob/master/src/safe-unsafe-meaning.md) | `[V]` |  |
+| Avoid `unsafe` unless no safe API can do the job | reasoned: every block is a place where the guarantee rests on you | none | Weak |
+| The standard library's policy: each `unsafe` block should have a `// SAFETY:` comment | [std dev guide](https://github.com/rust-lang/std-dev-guide/blob/master/src/policy/safety-comments.md) | `[V]` | Weak |
+| Give your own `unsafe` blocks a `// SAFETY:` comment | reasoned: a reviewer can only check a reason that is written down | none | Weak |
 
 ### PyO3 and maturin
 
 | Claim | Source | Tag | Strength |
 |---|---|---|---|
-| 0.26 and 0.27 names (`PyOnceLock` is a new type, not a rename) | [Migration](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/migration.md) | `[V]` |  |
-| `extension-module` is deprecated | [FAQ](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/faq.md) | `[V]` |  |
-| Glue only translates | [MS M-FFI-TRANSLATES](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/ffi/M-FFI-TRANSLATES.md) | `[V]` | Weak |
-| Converting arguments costs; batch calls | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` | Weak |
-| `From<MyError> for PyErr` | [Error handling](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/function/error-handling.md) | `[V]` |  |
-| `PanicException` is a `BaseException` | [panic.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/src/panic.rs) | `[V]` |  |
-| Detach for work of several milliseconds | [Performance](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/performance.md) | `[V]` |  |
-| Free-threading is the default since 0.28 | [Migration](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/migration.md), [Free-threading](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/free-threading.md) | `[V]` |  |
-| `.pyi` stub and `py.typed` | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
-| `abi3` and free-threaded Python | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md) | `[V]` |  |
-| `maturin develop` builds in debug | [Local development](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/local_development.md), [Perf Book](https://github.com/nnethercote/perf-book/blob/master/src/build-configuration.md) | `[V]` |  |
+| 0.26 and 0.27 renamed or replaced these APIs (`PyOnceLock` is a new type) | [Migration](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/migration.md) | `[V]` |  |
+| Write the current names | reasoned: older code and model answers use the old ones | none | Weak |
+| `extension-module` is deprecated: remove it and use maturin 1.9.4 or newer | [FAQ](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/faq.md) | `[V]` |  |
+| FFI glue translates and holds no logic | [MS M-FFI-TRANSLATES](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/ffi/M-FFI-TRANSLATES.md) | `[V]` | Analogy |
+| Keep the logic in plain Rust | reasoned: it can then be tested without Python | none | Weak |
+| Taking Rust library types as arguments incurs a conversion cost | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` |  |
+| For most PyO3 use the conversion cost of Rust types is worth paying | [Conversion tables](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/conversions/tables.md) | `[V]` | Weak |
+| Pass a whole batch per call | reasoned: measured below: many small calls take longer than one | none | Weak |
+| `From<MyError> for PyErr` turns a returned error into an exception | [Error handling](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/function/error-handling.md) | `[V]` |  |
+| A panic reaches Python as `PanicException`, which derives from `BaseException` | [panic.rs](https://github.com/PyO3/pyo3/blob/v0.30.1/src/panic.rs) | `[V]` |  |
+| `except Exception` matches only `Exception` and its subclasses; `BaseException` is above it | [Python 3.14 errors](https://github.com/python/cpython/blob/v3.14.3/Doc/tutorial/errors.rst) | `[V]` |  |
+| Detaching likely pays for work of multiple milliseconds | [Performance](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/performance.md) | `[V]` | Weak |
+| Detaching lets the interpreter proceed during Rust-only work | [Performance](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/performance.md) | `[V]` |  |
+| Since 0.28 PyO3 marks modules free-threading safe unless `gil_used = true` | [Migration](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/migration.md), [Free-threading](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/free-threading.md) | `[V]` |  |
+| Assume many threads call you | reasoned: PyO3 marks the module safe whether or not your code is | none | Weak |
+| Return `list`, `tuple` or `dict` unless fields or methods are wanted, after reading the callers | reasoned: a caller that unpacks breaks when the return type changes | none | Weak |
+| A pure Rust project's `<module>.pyi` goes in the project root; maturin adds `py.typed` | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
+| Distributing type information takes `py.typed` and stubs or inline types | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
+| In a mixed project the stub goes in the Python package, and you add `py.typed` yourself | [maturin layout](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/project_layout.md) | `[V]` |  |
+| `abi3` gives one wheel per platform for several versions; free-threaded Python can't load it; `abi3t` needs 3.15 | [Building](https://github.com/PyO3/pyo3/blob/v0.30.1/guide/src/building-and-distribution.md) | `[V]` |  |
+| Test both sides | reasoned: conversions and exceptions exist only at the boundary | none | Weak |
+| Fail the tests when the compiled module is missing | reasoned: a fallback behind `except ImportError` passes them with a broken build | none | Weak |
+| `maturin develop` builds in debug by default, which is far slower than release | [Local development](https://github.com/PyO3/maturin/blob/v1.17.3/guide/src/local_development.md), [Perf Book](https://github.com/nnethercote/perf-book/blob/master/src/build-configuration.md) | `[V]` |  |
+| Time only release builds | reasoned: debug timings don't show what users get | none | Weak |
 
 ## Checked by running
 
@@ -102,20 +179,33 @@ On macOS with the versions above:
 
 - `unsafe_code = "forbid"` compiles with PyO3's macros.
 - `cargo test` links without the `extension-module` feature.
-- A failing doc test in a `cdylib`-only crate never runs; adding `rlib` runs it.
+- A failing doc test in a `cdylib`-only crate never runs, `cargo test` exits 0 and says nothing;
+  adding `rlib` runs it.
+- PyO3 0.30 rejects a `&[String]` argument, so the example takes a `Vec` and expects the lint.
+- `cargo fmt --check` exits 1 on unformatted code.
+- `wildcard_enum_match_arm` flags a binding catch-all as well as `_`.
 - Every code block in the rule compiles, is `rustfmt`-clean and passes Clippy with the rule's
-  `[lints]` table. The PyO3 block builds with maturin, passes a Rust test that unwraps and passes
-  pytest.
+  `[lints]` table. The PyO3 block passes a Rust test that unwraps and its doc test, builds with
+  maturin and passes pytest.
 - The stub reaches the wheel from the folder of `pyproject.toml`, and is left out without a warning
   from a crate folder below it.
 - The rule loads for `.rs` and `Cargo.toml` and not for `.txt`.
+- Matching 300 short names: one call takes 162 µs, 300 calls of one name 227 µs (best runs, on a
+  loaded machine).
 
 ## Curating
 
-Cut because the baseline already did it unaided: rescanning a string with `chars().nth`, moving
-values instead of cloning them (and its code example), `#[pyclass(frozen)]`. Cut because a default or
-listed lint enforces it: looping over a range to index, a missing `# Safety` section, a needless
-`PyResult`. Cut for space: a second error-handling example.
+Cut because the baseline did it unaided: rescanning a string with `chars().nth`, the code example on
+moving instead of cloning, `#[pyclass(frozen)]`. Cut because a lint reports it: a missing `# Safety`
+section, and a needless `PyResult` (`unnecessary_wraps`, in the `[lints]` table, private functions
+only). Cut: a second error example, for space, and `py.detach` in the example, which would have
+detached on tiny inputs.
+
+Stayed although something else covers part of it:
+
+- not cloning to quiet the borrow checker: the baseline got it right once, and no lint sees it
+- indexing only when positions matter: the lint sees range loops only
+- `&[T]` and `&Path`: `ptr_arg` reports `&Vec` and `&PathBuf`, not an owned `Vec` that is only read
 
 ## Trying it
 
@@ -141,17 +231,25 @@ tests could not run in that session; run afterwards, 26 passed, and the built wh
 ## Disagreements
 
 - **Lint against `unwrap`.** The Book calls `unwrap` fine in examples, prototypes and tests; the lint
-  is off by default. The rule turns it on outside tests. Cost: noise while prototyping. Weak.
-- **Typed errors or `anyhow`.** Typed errors let callers match; `anyhow` is less code. The rule splits
-  by library and binary, as Microsoft's guidelines do. Weak.
+  is off by default. The rule turns it on outside tests. Cost: noise while prototyping.
+- **Typed errors or `anyhow`.** Typed errors let callers tell failures apart; `anyhow` is less code.
+  The rule splits by library and binary, as Microsoft's guidelines do.
+- **Shape of a library's error.** Microsoft wants a
+  [struct per situation](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/libs/ux/M-ERRORS-CANONICAL-STRUCTS.md) with helper methods, and no
+  inner kind `enum` exposed: it can grow without breaking callers, and it is more code. A public
+  `enum` is shorter and callers can match it, but a new variant can break them. The rule picks
+  neither.
+- **`unsafe` for speed.** Microsoft [also accepts it](https://github.com/microsoft/rust-guidelines/blob/main/src/guidelines/correctness/M-UNSAFE.md), after
+  benchmarking. The rule does not: a hot loop may stay slower, and the owner can't yet review the
+  alternative.
 - **Overflow.** "Release builds wrap" has an exception: the
   [Reference](https://github.com/rust-lang/reference/blob/master/src/expressions/operator-expr.md) says `MIN / -1` panics in release too.
-- **Clippy in CI** (docs on `master`, 2026-12-31). The
-  [CI page](https://github.com/rust-lang/rust-clippy/blob/master/book/src/continuous_integration/github_actions.md) says `-Dwarnings` through
-  `RUSTFLAGS`; the [usage page](https://github.com/rust-lang/rust-clippy/blob/master/book/src/usage.md) recommends `CARGO_BUILD_WARNINGS=deny`
+- **Clippy in CI** (1.101.0). The
+  [CI page](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/book/src/continuous_integration/github_actions.md) says `-Dwarnings` through
+  `RUSTFLAGS`; the [usage page](https://github.com/rust-lang/rust-clippy/blob/rust-1.101.0/book/src/usage.md) recommends `CARGO_BUILD_WARNINGS=deny`
   since Cargo 1.97. The rule takes the second.
-- **2024 style edition** (`master`, 2026-12-31). The
-  [Style Guide](https://github.com/rust-lang/rust/blob/master/src/doc/style-guide/src/editions.md) still calls it nightly-only; the
+- **2024 style edition** (1.101.0). The
+  [Style Guide](https://github.com/rust-lang/rust/blob/1.101.0/src/doc/style-guide/src/editions.md) still calls it nightly-only; the
   [1.85.0 announcement](https://github.com/rust-lang/blog.rust-lang.org/blob/main/content/Rust-1.85.0.md) says it
   stabilized the 2024 edition. It is stable.
 - **Free-threaded stable ABI** (PyO3 0.30.1): the example on the process page. `abi3t` exists.
@@ -165,12 +263,11 @@ tests could not run in that session; run afterwards, 26 passed, and the built wh
 ## Known gaps
 
 - Not covered: async, threads inside Rust, traits and generics, macros, FFI other than PyO3, profiling.
-- No source for three rules, reasoned from the one consumer looked at: return plain types or a class,
-  test both sides of the boundary, and fail tests on the pure-Python fallback.
-- Several judgments rest on one source; the process page asks for two.
+- Most judgments rest on one source, and the reasoned ones on none, where the process page asks for
+  two. None has an outcome measurement behind it.
+- No source found for batching calls; PyO3's performance guide says nothing about it.
 - One baseline and one rerun, one model, one crate. A rule cut because the baseline got it right may
   still be needed by a weaker model or a bigger task.
-- None of the judgments has an outcome measurement behind it.
 
 ## Look again
 
